@@ -1,0 +1,14 @@
+{
+  "name": "For Evie",
+  "short_name": "For Evie",
+  "description": "A little purple corner of the universe, made just for Evie.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#110b21",
+  "theme_color": "#150d29",
+  "icons": [
+    { "src": "icons/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

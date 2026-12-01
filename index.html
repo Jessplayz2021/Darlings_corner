@@ -7,7 +7,10 @@
   <meta name="description" content="A little purple corner of the universe, made just for Evie.">
   <title>For My Darling 💜</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="For Evie"><meta name="apple-mobile-web-app-status-bar-style" content="black">
   <script src="script.js" defer></script>
+  <script src="push.js" defer></script>
 </head>
 <body>
   <div class="sky" aria-hidden="true"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="stars" id="stars"></div></div>
@@ -20,7 +23,7 @@
       <div class="hero-pill">this one's yours <span aria-hidden="true">✦</span></div>
     </section>
     <section class="countdowns" aria-labelledby="countdown-title">
-      <div class="section-intro"><p class="eyebrow">THE EXCITING BITS</p><h2 id="countdown-title">Two dates, a lot of magic <span aria-hidden="true">✧</span></h2><p>Every second brings us a little closer.</p></div>
+      <div class="section-intro"><p class="eyebrow">THE EXCITING BITS</p><h2 id="countdown-title">Three dates, a lot of magic <span aria-hidden="true">✧</span></h2><p>Every second brings us a little closer.</p></div>
       <div class="cards">
         <article class="event-card birthday" data-event="birthday">
           <div class="card-top"><span class="card-icon" aria-hidden="true">✦</span><span class="card-tag">10 FEBRUARY</span></div>
@@ -38,7 +41,16 @@
           <div class="celebration-message" hidden><div class="celebration-emoji">💜 ✨ 💜</div><h4>Happy anniversary, us!</h4><p>Here's to all our memories, and all the ones we haven't made yet.</p></div>
           <p class="card-footer"><span class="tiny-star">✧</span> every moment matters</p>
         </article>
+        <article class="event-card christmas" data-event="christmas">
+          <div class="card-top"><span class="card-icon" aria-hidden="true">❄</span><span class="card-tag">25 DECEMBER</span></div>
+          <p class="card-kicker">the cosiest day</p><h3>Christmas <span aria-hidden="true">🎄</span></h3>
+          <p class="card-description">Fairy lights, warm blankets and you. All I want for Christmas.</p>
+          <div class="timer" aria-label="Time until Christmas"><div class="time-unit"><strong data-unit="days">--</strong><span>days</span></div><span class="separator">:</span><div class="time-unit"><strong data-unit="hours">--</strong><span>hours</span></div><span class="separator">:</span><div class="time-unit"><strong data-unit="minutes">--</strong><span>mins</span></div><span class="separator">:</span><div class="time-unit"><strong data-unit="seconds">--</strong><span>secs</span></div></div>
+          <div class="celebration-message" hidden><div class="celebration-emoji">🎄 ✨ 💜</div><h4>Merry Christmas, Evie!</h4><p>The best present I could ask for is you. I hope today is as cosy and magical as you make every day.</p></div>
+          <p class="card-footer"><span class="tiny-star">✧</span> counting down the sleeps</p>
+        </article>
       </div>
+      <div class="surprise" id="surprise" hidden><p class="surprise-title"><span aria-hidden="true">🎁</span> Want a little surprise on Christmas morning?</p><p class="surprise-text" data-surprise="steps" hidden>Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>, then open it from your Home Screen and come back here.</p><button class="surprise-button" type="button" data-surprise="button" hidden>Yes please ✨</button><p class="surprise-text" data-surprise="status" role="status" aria-live="polite"></p></div>
     </section>
     <section class="letter" aria-label="A little note"><div class="letter-sparkle" aria-hidden="true">✧</div><p>Just a little reminder...</p><h2>You're someone's favourite person.<br><em>Mine, actually.</em></h2><span class="letter-heart" aria-hidden="true">♡</span></section>
   </main>

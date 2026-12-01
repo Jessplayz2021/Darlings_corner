@@ -1,0 +1,61 @@
+// Shared test helpers: an in-memory KV, throwaway VAPID keys and fake subscriptions.
+import { ALLOWED_ORIGIN } from '../index.js';
+
+export function memoryKV() {
+  const store = new Map();
+  return {
+    store,
+    async get(key) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    async put(key, value) {
+      store.set(key, String(value));
+    },
+    async delete(key) {
+      store.delete(key);
+    },
+    async list({ prefix = '' } = {}) {
+      const keys = [...store.keys()].filter(k => k.startsWith(prefix)).sort().map(name => ({ name }));
+      return { keys, list_complete: true };
+    }
+  };
+}
+
+// A fresh key pair made in the test run, never a real one.
+export async function testVapid() {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const { kty, crv, x, y, d } = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  return { privateJwk: JSON.stringify({ kty, crv, x, y, d }), publicKey: pair.publicKey };
+}
+
+const b64 = bytes => Buffer.from(bytes).toString('base64url');
+
+export function fakeSubscription(endpoint = 'https://web.push.apple.com/QGx-example-token') {
+  const p256dh = new Uint8Array(65).fill(7);
+  p256dh[0] = 4;
+  return { endpoint, expirationTime: null, keys: { p256dh: b64(p256dh), auth: b64(new Uint8Array(16).fill(9)) } };
+}
+
+export function subscribeRequest(body, { origin = ALLOWED_ORIGIN, headers = {} } = {}) {
+  const h = { 'Content-Type': 'application/json', ...headers };
+  if (origin) h.Origin = origin;
+  return new Request('https://darling-christmas.example.workers.dev/subscribe', {
+    method: 'POST',
+    headers: h,
+    body: typeof body === 'string' ? body : JSON.stringify(body)
+  });
+}
+
+export async function testEnv(overrides = {}) {
+  const vapid = await testVapid();
+  return {
+    env: {
+      SUBS: memoryKV(),
+      VAPID_PRIVATE_KEY: vapid.privateJwk,
+      VAPID_SUBJECT: 'mailto:owner@example.com',
+      TEST_TOKEN: 'a-long-random-test-token-for-tests-only',
+      ...overrides
+    },
+    vapid
+  };
+}
