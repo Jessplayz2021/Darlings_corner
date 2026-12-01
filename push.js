@@ -41,7 +41,7 @@ const VAPID_PUBLIC_KEY = 'BBwmBa8tIUsiTlJeFvJSL4LbS2jh9ZdENkvZXpiHCR3ph8YBXVy8J3
 
   const allSet = () => {
     button.hidden = true;
-    say('All set ✨ Keep an eye on your phone on Christmas morning 💜');
+    say('All set ✨ Keep an eye on your phone on the special days 💜');
   };
 
   const registered = navigator.serviceWorker.register('sw.js');

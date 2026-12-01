@@ -53,7 +53,7 @@ iPhone (iOS 16.4 or newer) only allows notifications from a site added to the Ho
 3. Tap the surprise button and allow notifications.
 
 ### When it fires
-The cron in `worker/wrangler.toml` runs at 08:00 UTC on 25 December, which is 8am in the UK (GMT in winter). It runs every year until the cron is removed. If she has a Focus mode or Notification Summary on, iOS may hold the notification back until it ends. Each phone's text is chosen by that phone's own date, so a test push before Christmas never spoils it.
+The crons in `worker/wrangler.toml` run at 08:00 UTC on 10 February (birthday), 22 February (anniversary) and 25 December (Christmas), which is 8am in the UK (GMT in winter). `sw.js` picks the birthday, anniversary or Christmas words by the phone's date (or the day before, if the push was held overnight). It runs every year until the cron is removed. If she has a Focus mode or Notification Summary on, iOS may hold the notification back until it ends. Each phone's text is chosen by that phone's own date, so a test push before Christmas never spoils it.
 
 ### Developing
 - `node --test worker/test/` runs the Worker tests (Node 22 or newer, no installs).

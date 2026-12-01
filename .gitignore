@@ -1,0 +1,3 @@
+# Wrangler's local cache (account details): never commit
+.wrangler/
+worker/.wrangler/

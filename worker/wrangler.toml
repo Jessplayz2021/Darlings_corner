@@ -5,10 +5,11 @@ name = "darling-christmas"
 main = "index.js"
 compatibility_date = "2026-11-01"
 
-# 08:00 UTC on 25 December. The UK is on GMT (UTC+0) in December, so this is 8am UK time.
+# 08:00 UTC on 10 February (birthday), 22 February (anniversary) and 25 December (Christmas).
+# The UK is on GMT (UTC+0) in February and December, so this is 8am UK time.
 # Cloudflare cron triggers always run in UTC.
 [triggers]
-crons = ["0 8 25 12 *"]
+crons = ["0 8 10 2 *", "0 8 22 2 *", "0 8 25 12 *"]
 
 # Paste the id printed by `npx wrangler kv namespace create SUBS`.
 [[kv_namespaces]]
