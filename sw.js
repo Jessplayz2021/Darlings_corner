@@ -1,6 +1,6 @@
 'use strict';
 
-// A tiny service worker for the Christmas morning surprise. No caching.
+// A tiny service worker for the special-day surprises. No caching.
 // Pushes arrive with no payload, so the words are chosen here by the phone's own date.
 // iPhone turns notifications off for a site that receives a push without showing one,
 // so every push shows a notification.
@@ -10,13 +10,25 @@ const ICON = 'icons/icon-512.png';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
+// The special days (month is 1-12). The Worker's crons fire at 8am UK time on each of them.
+const DAYS = [
+  { month: 2, day: 10, title: '🎂 Happy birthday, Evie!', body: 'The world got a little brighter on this day. Have the best one, my favourite person 💜' },
+  { month: 2, day: 22, title: '💜 Happy anniversary!', body: 'Another year of us. Here\'s to all the adventures still to come ✨' },
+  { month: 12, day: 25, title: '🎄 Merry Christmas, Evie!', body: 'Wishing the cosiest, happiest Christmas to my favourite person 💜' },
+];
+
+// Today's special day, or yesterday's if the push was held back overnight. Anything else is a test.
+function messageFor(now) {
+  for (const back of [0, 1]) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+    const hit = DAYS.find(x => x.month === d.getMonth() + 1 && x.day === d.getDate());
+    if (hit) return hit;
+  }
+  return { title: '✨ Notifications are working', body: 'See you soon 💜' };
+}
+
 self.addEventListener('push', event => {
-  const now = new Date();
-  const christmas = now.getMonth() === 11 && now.getDate() >= 25;
-  const title = christmas ? '🎄 Merry Christmas, Evie!' : '✨ Notifications are working';
-  const body = christmas
-    ? 'Wishing the cosiest, happiest Christmas to my favourite person 💜'
-    : 'See you on Christmas morning 💜';
+  const { title, body } = messageFor(new Date());
   event.waitUntil(self.registration.showNotification(title, { body, icon: ICON, tag: 'for-evie', data: { url: './' } }));
 });
 

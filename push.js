@@ -3,8 +3,8 @@
 // ✦ Christmas morning surprise ✦
 // Paste these two values in after deploying the Worker (see README, "Christmas surprise").
 // While they are still placeholders the surprise panel stays hidden, so nothing breaks.
-const PUSH_WORKER_URL = 'PASTE_WORKER_URL_HERE';       // e.g. 'https://darling-christmas.<you>.workers.dev'
-const VAPID_PUBLIC_KEY = 'PASTE_VAPID_PUBLIC_KEY_HERE'; // printed by `node worker/make-vapid.mjs`
+const PUSH_WORKER_URL = 'https://darling-christmas.jsspec.workers.dev';       // e.g. 'https://darling-christmas.<you>.workers.dev'
+const VAPID_PUBLIC_KEY = 'BBwmBa8tIUsiTlJeFvJSL4LbS2jh9ZdENkvZXpiHCR3ph8YBXVy8J3isQeLSV_wzvHL-Lrg7U107V6xQI2W6274'; // printed by `node worker/make-vapid.mjs`
 
 (() => {
   const panel = document.getElementById('surprise');
@@ -41,7 +41,7 @@ const VAPID_PUBLIC_KEY = 'PASTE_VAPID_PUBLIC_KEY_HERE'; // printed by `node work
 
   const allSet = () => {
     button.hidden = true;
-    say('All set ✨ Keep an eye on your phone on Christmas morning 💜');
+    say('All set ✨ Keep an eye on your phone on the special days 💜');
   };
 
   const registered = navigator.serviceWorker.register('sw.js');
