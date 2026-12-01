@@ -25,7 +25,7 @@ const GONE = 'https://web.push.apple.com/gone';
 const MISSING = 'https://fcm.googleapis.com/fcm/send/missing';
 const FLAKY = 'https://updates.push.services.mozilla.com/wpush/v2/flaky';
 
-test('scheduled send: empty VAPID push to everyone; 201 kept, 404/410 deleted, other errors kept', async () => {
+test('scheduled send: a small encrypted VAPID push to everyone; 201 kept, 404/410 deleted, other errors kept', async () => {
   const { env } = await testEnv();
   await seed(env, [KEPT, GONE, MISSING, FLAKY]);
   const { fetch, calls } = mockFetch(url => ({ [KEPT]: 201, [GONE]: 410, [MISSING]: 404, [FLAKY]: 503 })[url]);
@@ -36,10 +36,10 @@ test('scheduled send: empty VAPID push to everyone; 201 kept, 404/410 deleted, o
 
   for (const { url, init } of calls) {
     assert.equal(init.method, 'POST');
-    assert.equal(init.body, undefined, 'no payload');
+    assert.ok(init.body instanceof Uint8Array && init.body.length > 86, 'an encrypted payload (salt, header, key, sealed kind)');
     assert.equal(init.headers.TTL, '86400');
     assert.equal(init.headers.Urgency, 'high');
-    assert.equal(init.headers['Content-Length'], '0');
+    assert.equal(init.headers['Content-Encoding'], 'aes128gcm');
     assert.match(init.headers.Authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]{87}$/);
     const claims = JSON.parse(Buffer.from(init.headers.Authorization.split('.')[1], 'base64url'));
     assert.equal(claims.aud, new URL(url).origin);

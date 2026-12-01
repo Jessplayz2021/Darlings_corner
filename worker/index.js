@@ -4,8 +4,8 @@
 //   POST /test       sends a test push to every saved phone (needs the X-Test-Token secret)
 //   cron             sends the Christmas push (see wrangler.toml)
 //
-// Pushes are sent with an empty body, so no payload encryption is needed: the service
-// worker on the phone picks the words by date. Only VAPID (RFC 8292) signing happens here.
+// Each push carries a tiny encrypted message (RFC 8291, aes128gcm) saying which day it is,
+// e.g. {"kind":"birthday"}; the service worker on the phone picks the words. VAPID (RFC 8292) signs it.
 //
 // Bindings and secrets (see README, "Christmas surprise"):
 //   SUBS               KV namespace holding the subscriptions
@@ -197,8 +197,39 @@ export async function vapidAuthorization(endpoint, vapid, subject, nowMs = Date.
   return `vapid t=${unsigned}.${base64url(signature)}, k=${vapid.publicKey}`;
 }
 
-// Sends an empty push to every saved subscription; forgets the ones the push service says are gone.
-export async function sendToAll(env, { fetch: doFetch = globalThis.fetch, now = Date.now } = {}) {
+// ---------- payload encryption (RFC 8291, aes128gcm) ----------
+// iPhones can drop pushes that carry no data, so every push carries a tiny encrypted message:
+// just which day it is ({"kind":"birthday"} etc.). The words themselves live in sw.js.
+
+const concat = (...parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let i = 0; for (const p of parts) { out.set(p, i); i += p.length; } return out; };
+
+async function hkdf(salt, ikm, info, bytes) {
+  const key = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, key, bytes * 8));
+}
+
+export async function encryptPayload(plaintext, subscription, { salt = crypto.getRandomValues(new Uint8Array(16)), serverKeys } = {}) {
+  const uaPublic = fromBase64url(subscription.keys.p256dh);
+  const authSecret = fromBase64url(subscription.keys.auth);
+  const pair = serverKeys ?? await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, pair.privateKey, 256));
+  const te = new TextEncoder();
+  const ikm = await hkdf(authSecret, ecdh, concat(te.encode('WebPush: info '), uaPublic, asPublic), 32);
+  const cek = await hkdf(salt, ikm, te.encode('Content-Encoding: aes128gcm '), 16);
+  const nonce = await hkdf(salt, ikm, te.encode('Content-Encoding: nonce '), 12);
+  const aes = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aes, concat(plaintext, new Uint8Array([2]))));
+  const rs = new Uint8Array([0, 0, 16, 0]); // record size 4096
+  return concat(salt, rs, new Uint8Array([asPublic.length]), asPublic, sealed);
+}
+
+// Which day a cron is for. The words for each live in sw.js.
+export const CRON_KINDS = Object.freeze({ '0 8 10 2 *': 'birthday', '0 8 22 2 *': 'anniversary', '0 8 25 12 *': 'christmas' });
+
+// Sends a small encrypted push ({"kind": ...}) to every saved subscription; forgets the ones the push service says are gone.
+export async function sendToAll(env, { fetch: doFetch = globalThis.fetch, now = Date.now } = {}, kind = 'test') {
   const vapid = await importVapidKey(env.VAPID_PRIVATE_KEY);
   const result = { sent: 0, removed: 0, failed: 0 };
   const keys = await listKeys(env.SUBS);
@@ -222,8 +253,10 @@ export async function sendToAll(env, { fetch: doFetch = globalThis.fetch, now = 
           Authorization: await vapidAuthorization(subscription.endpoint, vapid, env.VAPID_SUBJECT, now()),
           TTL: '86400',
           Urgency: 'high',
-          'Content-Length': '0'
-        }
+          'Content-Encoding': 'aes128gcm',
+          'Content-Type': 'application/octet-stream'
+        },
+        body: await encryptPayload(new TextEncoder().encode(JSON.stringify({ kind })), subscription)
       });
       if (response.status === 404 || response.status === 410) {
         await env.SUBS.delete(key);
@@ -266,13 +299,14 @@ export async function handleRequest(request, env, deps = {}) {
   return json(404, { error: 'not found' });
 }
 
-export async function handleScheduled(env, deps = {}) {
-  const result = await sendToAll(env, deps);
-  console.log(`Christmas push: ${JSON.stringify(result)}`);
+export async function handleScheduled(env, deps = {}, cron = '') {
+  const kind = CRON_KINDS[cron] ?? 'special';
+  const result = await sendToAll(env, deps, kind);
+  console.log(`${kind} push: ${JSON.stringify(result)}`);
   return result;
 }
 
 export default {
   fetch: (request, env) => handleRequest(request, env),
-  scheduled: (controller, env, ctx) => ctx.waitUntil(handleScheduled(env))
+  scheduled: (controller, env, ctx) => ctx.waitUntil(handleScheduled(env, {}, controller.cron))
 };

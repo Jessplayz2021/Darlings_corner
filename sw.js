@@ -12,9 +12,9 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 
 // The special days (month is 1-12). The Worker's crons fire at 8am UK time on each of them.
 const DAYS = [
-  { month: 2, day: 10, title: '🎂 Happy birthday, Evie!', body: 'The world got a little brighter on this day. Have the best one, my favourite person 💜' },
-  { month: 2, day: 22, title: '💜 Happy anniversary!', body: 'Another year of us. Here\'s to all the adventures still to come ✨' },
-  { month: 12, day: 25, title: '🎄 Merry Christmas, Evie!', body: 'Wishing the cosiest, happiest Christmas to my favourite person 💜' },
+  { kind: 'birthday', month: 2, day: 10, title: '🎂 Happy birthday, Evie!', body: 'The world got a little brighter on this day. Have the best one, my favourite person 💜' },
+  { kind: 'anniversary', month: 2, day: 22, title: '💜 Happy anniversary!', body: 'Another year of us. Here\'s to all the adventures still to come ✨' },
+  { kind: 'christmas', month: 12, day: 25, title: '🎄 Merry Christmas, Evie!', body: 'Wishing the cosiest, happiest Christmas to my favourite person 💜' },
 ];
 
 // Today's special day, or yesterday's if the push was held back overnight. Anything else is a test.
@@ -27,8 +27,15 @@ function messageFor(now) {
   return { title: '✨ Notifications are working', body: 'See you soon 💜' };
 }
 
+// The push says which day it is ({"kind": ...}); an older or empty push falls back to the date.
+function kindOf(event) {
+  try { return event.data ? event.data.json().kind : null; } catch { return null; }
+}
+
 self.addEventListener('push', event => {
-  const { title, body } = messageFor(new Date());
+  const kind = kindOf(event);
+  const { title, body } = DAYS.find(d => d.kind === kind)
+    ?? (kind === 'test' ? { title: '✨ Notifications are working', body: 'See you soon 💜' } : messageFor(new Date()));
   event.waitUntil(self.registration.showNotification(title, { body, icon: ICON, tag: 'for-evie', data: { url: './' } }));
 });
 

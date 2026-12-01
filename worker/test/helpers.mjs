@@ -31,9 +31,9 @@ export async function testVapid() {
 const b64 = bytes => Buffer.from(bytes).toString('base64url');
 
 export function fakeSubscription(endpoint = 'https://web.push.apple.com/QGx-example-token') {
-  const p256dh = new Uint8Array(65).fill(7);
-  p256dh[0] = 4;
-  return { endpoint, expirationTime: null, keys: { p256dh: b64(p256dh), auth: b64(new Uint8Array(16).fill(9)) } };
+  // A real P-256 point (the browser key from RFC 8291's example), so pushes can be encrypted to it.
+  const p256dh = 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4';
+  return { endpoint, expirationTime: null, keys: { p256dh, auth: b64(new Uint8Array(16).fill(9)) } };
 }
 
 export function subscribeRequest(body, { origin = ALLOWED_ORIGIN, headers = {} } = {}) {
