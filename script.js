@@ -4,7 +4,8 @@
 // The countdown automatically rolls over to the next year after each date.
 const EVENTS = {
   birthday: { month: 2, day: 10 },
-  anniversary: { month: 2, day: 22 }
+  anniversary: { month: 2, day: 22 },
+  christmas: { month: 12, day: 25 }
 };
 
 const pad = value => String(value).padStart(2, '0');
@@ -49,7 +50,8 @@ function updateCountdowns() {
 function launchConfetti() {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const layer = document.getElementById('confetti');
-  const shapes = ['✦', '♡', '✧', '♥', '★'];
+  const christmas = document.querySelector('[data-event="christmas"].celebrating');
+  const shapes = christmas ? ['❄', '✦', '★', '♥', '❄'] : ['✦', '♡', '✧', '♥', '★'];
   for (let i = 0; i < 90; i++) {
     const piece = document.createElement('span');
     piece.className = 'confetti-piece';
