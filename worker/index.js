@@ -2,7 +2,7 @@
 //
 //   POST /subscribe  the site saves a phone's push subscription (CORS: darling.jsspec.uk only)
 //   POST /test       sends a test push to every saved phone (needs the X-Test-Token secret)
-//   cron             sends the special-day pushes, and one "I love you" a day (see wrangler.toml)
+//   cron             sends the special-day pushes, one "I love you" a day and a weekday "See you soon" (see wrangler.toml)
 //
 // Each push carries a tiny encrypted message (RFC 8291, aes128gcm) saying which day it is,
 // e.g. {"kind":"birthday"}; the service worker on the phone picks the words. VAPID (RFC 8292) signs it.
@@ -12,7 +12,7 @@
 //   VAPID_PRIVATE_KEY  secret: the private JWK printed by `node worker/make-vapid.mjs`
 //   VAPID_SUBJECT      secret: a contact, e.g. "mailto:you@example.com"
 //   TEST_TOKEN         secret: any long random string, for POST /test
-//   LOVE_SEED          optional secret: any long random string; picks each day's time for the love ping
+//   LOVE_SEED          optional secret: any long random string; picks each day's time for the love and soon pings
 
 export const ALLOWED_ORIGIN = 'https://darling.jsspec.uk';
 export const MAX_BODY_BYTES = 4096;
@@ -229,17 +229,78 @@ export async function encryptPayload(plaintext, subscription, { salt = crypto.ge
 // Which day a cron is for. The words for each live in sw.js.
 export const CRON_KINDS = Object.freeze({ '0 8 10 2 *': 'birthday', '0 8 22 2 *': 'anniversary', '0 8 25 12 *': 'christmas' });
 
-// ---------- the daily "I love you" ----------
-// One push a day at a time between 09:00 and 21:00 UK time that nobody can work out from this (public) code.
-// The cron runs every 15 minutes from 08:00 to 20:45 UTC, which covers 09:00-20:45 UK time in both GMT and BST.
-// Each UK day gets a secret 15-minute slot (09:00, 09:15 ... 20:45) from an HMAC of the date. The first run at or
-// after the slot writes a "sent" marker for that date and sends; a missed run is picked up by the next one, and the
-// marker stops a second send. Nothing goes out before 09:00 or from 21:00 UK time.
-export const LOVE_CRON = '*/15 8-20 * * *';
+// ---------- England and Wales bank holidays (no network call) ----------
+// One-off extra bank holidays announced by the government (a coronation, a jubilee...), as 'YYYY-MM-DD'. Empty
+// normally; add a date here and deploy if one is announced. (A regular holiday that is moved for a year, as in 2020
+// and 2022, would also need its usual date taken out in bankHolidays below.)
+export const EXTRA_BANK_HOLIDAYS = Object.freeze([]);
+
+const utcDate = (y, m, d) => new Date(Date.UTC(y, m - 1, d));
+const isoDate = date => date.toISOString().slice(0, 10);
+const addDays = (date, n) => new Date(date.getTime() + n * 86400e3);
+const isWeekend = date => date.getUTCDay() === 0 || date.getUTCDay() === 6;
+
+// Easter Sunday (anonymous Gregorian algorithm).
+export function easterSunday(year) {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return utcDate(year, month, day);
+}
+
+const firstMonday = (year, month) => { const d = utcDate(year, month, 1); return addDays(d, (8 - d.getUTCDay()) % 7); };
+const lastMonday = (year, month) => { const d = utcDate(year, month + 1, 0); return addDays(d, -((d.getUTCDay() + 6) % 7)); };
+
+// The year's England and Wales bank holidays, as a Set of 'YYYY-MM-DD'. A holiday on a Saturday or Sunday moves to
+// the next weekday that is not already a holiday (so Christmas on a Sunday moves to the Tuesday, after Boxing Day).
+export function bankHolidays(year) {
+  const easter = easterSunday(year);
+  const usual = [
+    utcDate(year, 1, 1),        // New Year's Day
+    addDays(easter, -2),        // Good Friday
+    addDays(easter, 1),         // Easter Monday
+    firstMonday(year, 5),       // Early May
+    lastMonday(year, 5),        // Spring
+    lastMonday(year, 8),        // Summer
+    utcDate(year, 12, 25),      // Christmas Day
+    utcDate(year, 12, 26)       // Boxing Day
+  ];
+  const days = new Set(usual.filter(d => !isWeekend(d)).map(isoDate));
+  for (const d of usual.filter(isWeekend)) {
+    let sub = addDays(d, 1);
+    while (isWeekend(sub) || days.has(isoDate(sub))) sub = addDays(sub, 1);
+    days.add(isoDate(sub));
+  }
+  for (const extra of EXTRA_BANK_HOLIDAYS) if (extra.startsWith(`${year}-`)) days.add(extra);
+  return days;
+}
+
+export const isBankHoliday = ukDate => bankHolidays(Number(ukDate.slice(0, 4))).has(ukDate);
+
+// ---------- the daily pings: "I love you" every day, "See you soon" on weekdays ----------
+// Each ping goes out at most once a UK day, at a time nobody can work out from this (public) code:
+//   love  every day        09:00-21:00 UK time (slots 09:00, 09:15 ... 20:45)
+//   soon  Monday-Friday    06:30-15:00 UK time (slots 06:30, 06:45 ... 14:45); never on a Saturday, Sunday or an
+//                          England and Wales bank holiday
+// One cron, DAILY_CRON, runs every 15 minutes from 05:00 to 20:45 UTC. That is 05:00-20:45 UK time in GMT and
+// 06:00-21:45 in BST, so both windows are covered all year; the Worker works out UK time and which ping is due.
+// Each ping gets its own secret 15-minute slot per UK day from an HMAC of the date (a different label per ping, so the
+// two slots are independent). The first run at or after the slot writes that ping's "sent" marker for the date and
+// sends; a missed run is picked up by the next one inside the window, and the marker stops a second send.
+// Nothing goes out outside a ping's window.
+export const DAILY_CRON = '*/15 5-20 * * *';
 export const LOVE_WINDOW = Object.freeze({ start: 9 * 60, end: 21 * 60, step: 15 }); // minutes after UK midnight
+export const SOON_WINDOW = Object.freeze({ start: 6 * 60 + 30, end: 15 * 60, step: 15 });
 export const LOVE_MARKER_PREFIX = 'love-sent:';
-export const LOVE_MARKER_TTL_SECONDS = 3 * 24 * 60 * 60;
-const LOVE_SLOTS = (LOVE_WINDOW.end - LOVE_WINDOW.start) / LOVE_WINDOW.step; // 48
+export const SOON_MARKER_PREFIX = 'soon-sent:';
+export const MARKER_TTL_SECONDS = 3 * 24 * 60 * 60;
+
+const PINGS = Object.freeze({
+  love: { window: LOVE_WINDOW, label: 'love-slot', markerPrefix: LOVE_MARKER_PREFIX, workdaysOnly: false, outside: 'outside 9-21 UK' },
+  soon: { window: SOON_WINDOW, label: 'soon-slot', markerPrefix: SOON_MARKER_PREFIX, workdaysOnly: true, outside: 'outside 06:30-15 UK' }
+});
 
 const ukClock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
@@ -251,42 +312,62 @@ export function ukTime(ms) {
   return { date: `${part.year}-${part.month}-${part.day}`, minutes: Number(part.hour) * 60 + Number(part.minute) };
 }
 
-// The secret behind each day's slot: LOVE_SEED if set, otherwise derived from the VAPID private key (also secret).
-function loveSecret(env) {
+// Monday to Friday, for a UK local date from ukTime ("2026-07-15").
+export function isUkWeekday(ukDate) {
+  const day = new Date(`${ukDate}T12:00:00Z`).getUTCDay(); // the calendar date's weekday; 0 = Sunday, 6 = Saturday
+  return day >= 1 && day <= 5;
+}
+
+// The secret behind each day's slots: LOVE_SEED if set, otherwise derived from the VAPID private key (also secret).
+function slotSecret(env) {
   if (typeof env.LOVE_SEED === 'string' && env.LOVE_SEED.length > 0) return `seed:${env.LOVE_SEED}`;
   if (typeof env.VAPID_PRIVATE_KEY === 'string' && env.VAPID_PRIVATE_KEY.length > 0) return `vapid:${env.VAPID_PRIVATE_KEY}`;
   throw new Error('set LOVE_SEED or VAPID_PRIVATE_KEY');
 }
 
-// Minutes after UK midnight for the given UK date's love ping: 540 (09:00) to 1245 (20:45), in 15-minute steps.
-export async function loveSlot(env, ukDate) {
-  const key = await crypto.subtle.importKey('raw', encoder.encode(loveSecret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`love-slot:${ukDate}`)));
+// Minutes after UK midnight for the given UK date's ping, in 15-minute steps inside that ping's window.
+async function pingSlot(env, ukDate, kind) {
+  const { window, label } = PINGS[kind];
+  const key = await crypto.subtle.importKey('raw', encoder.encode(slotSecret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`${label}:${ukDate}`)));
   const n = ((mac[0] << 24) | (mac[1] << 16) | (mac[2] << 8) | mac[3]) >>> 0;
-  return LOVE_WINDOW.start + (n % LOVE_SLOTS) * LOVE_WINDOW.step;
+  return window.start + (n % ((window.end - window.start) / window.step)) * window.step;
 }
 
-// Called by the every-15-minutes cron. Sends at most one love push per UK day, inside the 9-21 window.
-export async function sendDailyLove(env, deps = {}) {
+// 540 (09:00) to 1245 (20:45).
+export const loveSlot = (env, ukDate) => pingSlot(env, ukDate, 'love');
+// 390 (06:30) to 885 (14:45).
+export const soonSlot = (env, ukDate) => pingSlot(env, ukDate, 'soon');
+
+// Sends at most one push of this kind per UK day, at or after its slot and inside its window.
+async function sendDailyPing(env, deps, kind) {
+  const { window, markerPrefix, workdaysOnly, outside } = PINGS[kind];
   const { now = Date.now } = deps;
   const { date, minutes } = ukTime(now());
-  if (minutes < LOVE_WINDOW.start || minutes >= LOVE_WINDOW.end) return { kind: 'love', skipped: 'outside 9-21 UK' };
-  if (minutes < (await loveSlot(env, date))) return { kind: 'love', skipped: 'not yet' };
-  const marker = LOVE_MARKER_PREFIX + date;
-  if ((await env.SUBS.get(marker)) !== null) return { kind: 'love', skipped: 'already sent today' };
+  if (workdaysOnly && !isUkWeekday(date)) return { kind, skipped: 'weekend' };
+  if (workdaysOnly && isBankHoliday(date)) return { kind, skipped: 'bank holiday' };
+  if (minutes < window.start || minutes >= window.end) return { kind, skipped: outside };
+  if (minutes < (await pingSlot(env, date, kind))) return { kind, skipped: 'not yet' };
+  const marker = markerPrefix + date;
+  if ((await env.SUBS.get(marker)) !== null) return { kind, skipped: 'already sent today' };
   // Mark first, so an overlapping run can't send twice.
-  await env.SUBS.put(marker, new Date(now()).toISOString(), { expirationTtl: LOVE_MARKER_TTL_SECONDS });
+  await env.SUBS.put(marker, new Date(now()).toISOString(), { expirationTtl: MARKER_TTL_SECONDS });
   let result;
   try {
-    result = await sendToAll(env, deps, 'love');
+    result = await sendToAll(env, deps, kind);
   } catch (error) {
     await env.SUBS.delete(marker); // nothing went out: let the next run try again
     throw error;
   }
   // Every phone failed (none reached): let the next run try again. Phones that got it are never sent a second one.
   if (result.sent === 0 && result.failed > 0) await env.SUBS.delete(marker);
-  return { kind: 'love', ...result };
+  return { kind, ...result };
 }
+
+// "I love you": once a UK day, inside 09:00-21:00.
+export const sendDailyLove = (env, deps = {}) => sendDailyPing(env, deps, 'love');
+// "See you soon": once a UK weekday that is not a bank holiday, inside 06:30-15:00.
+export const sendWeekdaySoon = (env, deps = {}) => sendDailyPing(env, deps, 'soon');
 
 // Sends a small encrypted push ({"kind": ...}) to every saved subscription; forgets the ones the push service says are gone.
 export async function sendToAll(env, { fetch: doFetch = globalThis.fetch, now = Date.now } = {}, kind = 'test') {
@@ -359,19 +440,30 @@ export async function handleRequest(request, env, deps = {}) {
   return json(404, { error: 'not found' });
 }
 
-// The love cron, or any cron that runs every day (day of month and month both "*"), even if Cloudflare hands the
+// The daily cron, or any cron that runs every day (day of month and month both "*"), even if Cloudflare hands the
 // string back written differently. Such a cron must never reach the special-day send below, which would send on every run.
-export function isLoveCron(cron) {
-  if (cron === LOVE_CRON) return true;
+export function isDailyCron(cron) {
+  if (cron === DAILY_CRON) return true;
   const fields = String(cron).trim().split(/\s+/);
   return fields.length === 5 && fields[2] === '*' && fields[3] === '*';
 }
 
+// Every run of the daily cron checks both pings; each one sends only when it is due (usually neither is).
+// If one ping throws, the other still gets its turn, then the error is rethrown so the run shows as failed.
 export async function handleScheduled(env, deps = {}, cron = '') {
-  if (!Object.hasOwn(CRON_KINDS, cron) && isLoveCron(cron)) {
-    const result = await sendDailyLove(env, deps);
-    if (!result.skipped) console.log(`love push: ${JSON.stringify(result)}`);
-    return result;
+  if (!Object.hasOwn(CRON_KINDS, cron) && isDailyCron(cron)) {
+    const results = {};
+    let failure;
+    for (const [kind, send] of [['love', sendDailyLove], ['soon', sendWeekdaySoon]]) {
+      try {
+        results[kind] = await send(env, deps);
+        if (!results[kind].skipped) console.log(`${kind} push: ${JSON.stringify(results[kind])}`);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    if (failure) throw failure;
+    return results;
   }
   const kind = CRON_KINDS[cron] ?? 'special';
   const result = await sendToAll(env, deps, kind);

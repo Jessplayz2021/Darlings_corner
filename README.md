@@ -62,18 +62,27 @@ The crons in `worker/wrangler.toml` run at 08:00 UTC on 10 February (birthday), 
 ## Daily "I love you" 💜
 Once a day, at a random time between 9am and 9pm UK time, every subscribed phone gets "💜 Just because, Evie / I love you ❤️".
 
-How it works: the fourth cron in `worker/wrangler.toml`, `*/15 8-20 * * *`, runs every 15 minutes from 08:00 to 20:45 UTC. That covers 09:00 to 20:45 UK time in both GMT (winter) and BST (summer); the Worker works out UK time itself (`Europe/London`), so the clock changes need nothing from you. Each UK day gets one secret 15-minute slot (09:00, 09:15 … 20:45) from an HMAC of the date. The first run at or after the slot saves a `love-sent:<date>` marker in KV (it expires after 3 days) and sends; if a run is missed, the next one sends instead, and the marker means it never sends twice. If every phone failed, the marker is cleared so the next run tries again. It still goes out on the birthday, anniversary and Christmas, alongside the 8am message, with its own notification tag so it never replaces that one.
+How it works: the fourth cron in `worker/wrangler.toml`, `*/15 5-20 * * *`, runs every 15 minutes from 05:00 to 20:45 UTC (it is shared with "See you soon", below). That covers 09:00 to 20:45 UK time in both GMT (winter) and BST (summer), and nothing for this ping goes out before 09:00 or from 21:00; the Worker works out UK time itself (`Europe/London`), so the clock changes need nothing from you. Each UK day gets one secret 15-minute slot (09:00, 09:15 … 20:45) from an HMAC of the date. The first run at or after the slot saves a `love-sent:<date>` marker in KV (it expires after 3 days) and sends; if a run is missed, the next one sends instead, and the marker means it never sends twice. If every phone failed, the marker is cleared so the next run tries again. It still goes out on the birthday, anniversary and Christmas, alongside the 8am message, with its own notification tag so it never replaces that one.
 
-Cost on the free plan: 4 of the account's 5 free cron triggers, 52 short Worker runs a day, 1 KV write a day, and at most 48 KV reads a day for the marker (runs before the slot don't touch KV), plus the usual one list and one read per phone when it sends. Free limits are 100,000 requests, 100,000 KV reads and 1,000 KV writes a day. If other Workers on the same Cloudflare account use cron triggers, check the total is still 5 or fewer.
+Cost on the free plan (both daily pings together): 4 of the account's 5 free cron triggers, 64 short Worker runs a day, at most 2 KV writes a day, and at most 82 KV reads a day for the markers (48 for love, 34 for "See you soon"; runs before a slot don't touch KV), plus the usual one list and one read per phone for each send. Free limits are 100,000 requests, 100,000 KV reads and 1,000 KV writes a day. If other Workers on the same Cloudflare account use cron triggers, check the total is still 5 or fewer.
 
 ### The optional `LOVE_SEED` secret
 The slot is worked out from a secret so nobody can tell the time from this public code. Without `LOVE_SEED` it uses the VAPID private key, which is already secret, so nothing has to be set. To use a separate secret (for example so you can change the times without changing the push keys), from the `worker` folder:
 1. `npx wrangler secret put LOVE_SEED`, and paste any long random string, e.g. from `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
 2. `npx wrangler deploy`.
 
-Changing or adding `LOVE_SEED` moves the rest of today's slot, but the marker still stops a second ping that day.
+Changing or adding `LOVE_SEED` moves the rest of today's slots (it is used by "See you soon" too), but the markers still stop a second ping that day.
 
 ### Turning it on, or off
 - The phone shows the words from `sw.js`, so publish the site first and open it once from the Home Screen (that picks up the new `sw.js`); then `cd worker` and `npx wrangler deploy`. A phone still on the old `sw.js` would show the "Notifications are working" message instead.
 - `/test` still sends the test message, not the love one.
-- To stop it, remove `"*/15 8-20 * * *"` from `crons` in `worker/wrangler.toml` and deploy again.
+- To stop both daily pings, remove `"*/15 5-20 * * *"` from `crons` in `worker/wrangler.toml` and deploy again. To stop just one, take it out of the list in `handleScheduled` in `worker/index.js`.
+
+## Weekday "See you soon" 💜
+Once each weekday (Monday to Friday by the UK date), at a random time between 6:30am and 3pm UK time, every subscribed phone gets "💜 Hey Evie / See you soon 💜". Never on a Saturday or Sunday, and never on an England and Wales bank holiday. The "I love you" ping is not affected and still goes every day.
+
+How it works: the same `*/15 5-20 * * *` cron as "I love you" (no extra trigger). 05:00 UTC is 05:00 UK in winter and 06:00 UK in summer, so 06:30 UK is always covered. Each UK weekday gets its own secret 15-minute slot (06:30, 06:45 … 14:45, so it arrives by 15:00) from the same kind of HMAC as the love ping but a different label, so the two times are unrelated, using `LOVE_SEED` (or the VAPID key if that isn't set; no new secret). The first run at or after the slot saves a `soon-sent:<date>` marker in KV (3 days) and sends, exactly like the love ping. It has its own notification tag (`for-evie-soon`), so it never replaces an unread love or special-day notification.
+
+Bank holidays are worked out in the Worker with no network call: New Year's Day, Good Friday, Easter Monday, the early May, spring and summer Mondays, Christmas Day and Boxing Day, with the usual substitute weekdays when one falls on a weekend. A one-off extra bank holiday (a coronation, say) isn't known in advance: add its date to `EXTRA_BANK_HOLIDAYS` in `worker/index.js` and deploy. If a regular one is ever moved for a year (as the early May one was in 2020), its usual date would need taking out by hand too. Scottish and Northern Irish bank holidays aren't included.
+
+Turning it on: publish the site first and open it once from the Home Screen (to pick up the new `sw.js`), then `cd worker` and `npx wrangler deploy`. A phone still on the old `sw.js` would show "✨ Notifications are working / See you soon 💜" instead.

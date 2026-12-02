@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import worker, {
-  CRON_KINDS, LOVE_CRON, LOVE_MARKER_PREFIX, LOVE_MARKER_TTL_SECONDS, handleScheduled, isLoveCron, loveSlot, sendDailyLove, subscriptionKey, ukTime
+  CRON_KINDS, DAILY_CRON, LOVE_MARKER_PREFIX, MARKER_TTL_SECONDS, handleScheduled, isDailyCron, loveSlot, sendDailyLove, subscriptionKey, ukTime
 } from '../index.js';
 import { fakeSubscription, testEnv } from './helpers.mjs';
 
@@ -24,10 +24,10 @@ function pushes(statusFor = () => 201) {
   return { calls, fetch: async url => { calls.push(url); const s = statusFor(url); if (s instanceof Error) throw s; return new Response(null, { status: s }); } };
 }
 
-// Every run of "*/15 8-20 * * *" on a UTC day: 08:00, 08:15 ... 20:45.
+// Every run of "*/15 5-20 * * *" on a UTC day: 05:00, 05:15 ... 20:45.
 function cronRuns(utcDate) {
   const runs = [];
-  for (let h = 8; h <= 20; h++) for (const m of [0, 15, 30, 45]) runs.push(Date.parse(`${utcDate}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`));
+  for (let h = 5; h <= 20; h++) for (const m of [0, 15, 30, 45]) runs.push(Date.parse(`${utcDate}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`));
   return runs;
 }
 
@@ -88,10 +88,9 @@ for (const [season, month, ukOffsetHours] of [['GMT (January)', '2027-01', 0], [
     const { fetch, calls } = pushes();
     const sentAt = [];
     for (const at of cronRuns(date)) {
-      const before = calls.length;
-      const result = await handleScheduled(env, { fetch, now: () => at }, LOVE_CRON);
-      assert.equal(result.kind, 'love');
-      if (calls.length > before) sentAt.push(at);
+      const { love } = await handleScheduled(env, { fetch, now: () => at }, DAILY_CRON);
+      assert.equal(love.kind, 'love');
+      if (love.sent) sentAt.push(at);
     }
     assert.equal(sentAt.length, 1, 'one push that day');
     const ukHours = new Date(sentAt[0]).getUTCHours() + ukOffsetHours;
@@ -99,8 +98,9 @@ for (const [season, month, ukOffsetHours] of [['GMT (January)', '2027-01', 0], [
     assert.equal(ukMinutes, slot, `sent at ${hhmm(ukMinutes)} UK, slot ${hhmm(slot)}`);
     assert.ok(ukMinutes >= 9 * 60 && ukMinutes < 21 * 60);
     assert.ok(env.SUBS.store.has(LOVE_MARKER_PREFIX + date));
-    assert.deepEqual(env.SUBS.puts.map(p => p.key), [LOVE_MARKER_PREFIX + date], 'one KV write that day');
-    assert.equal(env.SUBS.puts[0].options.expirationTtl, LOVE_MARKER_TTL_SECONDS);
+    const lovePuts = env.SUBS.puts.filter(p => p.key.startsWith(LOVE_MARKER_PREFIX));
+    assert.deepEqual(lovePuts.map(p => p.key), [LOVE_MARKER_PREFIX + date], 'one love KV write that day');
+    assert.equal(lovePuts[0].options.expirationTtl, MARKER_TTL_SECONDS);
   });
 }
 
@@ -131,8 +131,10 @@ test('a missed run is made up by the next one, and then nothing more that day', 
 test('nothing goes out before 09:00 or from 21:00 UK time, even with no marker', async () => {
   const env = await loveEnv();
   const { fetch, calls } = pushes();
-  // GMT: UTC 08:45 is 08:45 UK. BST: UTC 20:00 is 21:00 UK, UTC 20:45 is 21:45 UK.
-  for (const at of ['2027-01-12T08:45:00Z', '2027-01-12T08:00:00Z', '2027-07-12T20:00:00Z', '2027-07-12T20:45:00Z', '2027-07-12T07:59:00Z']) {
+  // GMT: UTC 08:45 is 08:45 UK. BST: UTC 20:00 is 21:00 UK, UTC 20:45 is 21:45 UK, UTC 07:45 is 08:45 UK.
+  // The cron now starts at 05:00 UTC (for "See you soon"), so its early runs are checked too.
+  for (const at of ['2027-01-12T05:00:00Z', '2027-01-12T06:30:00Z', '2027-01-12T08:45:00Z', '2027-01-12T08:00:00Z',
+    '2027-07-12T05:00:00Z', '2027-07-12T07:45:00Z', '2027-07-12T20:00:00Z', '2027-07-12T20:45:00Z', '2027-07-12T07:59:00Z']) {
     const result = await sendDailyLove(env, { fetch, now: () => Date.parse(at) });
     assert.deepEqual(result, { kind: 'love', skipped: 'outside 9-21 UK' }, at);
   }
@@ -164,7 +166,7 @@ test('a send that throws (e.g. a broken VAPID key) clears the marker so a fixed 
 
 test('the special-day crons are unchanged and never touch the love marker', async () => {
   assert.deepEqual(CRON_KINDS, { '0 8 10 2 *': 'birthday', '0 8 22 2 *': 'anniversary', '0 8 25 12 *': 'christmas' });
-  assert.ok(!(LOVE_CRON in CRON_KINDS));
+  assert.ok(!(DAILY_CRON in CRON_KINDS));
   const env = await loveEnv();
   const { fetch, calls } = pushes();
   for (const [cron, at] of [['0 8 10 2 *', '2027-02-10T08:00:00Z'], ['0 8 22 2 *', '2027-02-22T08:00:00Z'], ['0 8 25 12 *', '2027-12-25T08:00:00Z']]) {
@@ -179,36 +181,44 @@ test('on a special day the love ping still goes once, alongside the special one'
   const env = await loveEnv();
   const { fetch, calls } = pushes();
   await handleScheduled(env, { fetch, now: () => Date.parse('2027-12-25T08:00:00Z') }, '0 8 25 12 *');
-  for (const at of cronRuns('2027-12-25')) await handleScheduled(env, { fetch, now: () => at }, LOVE_CRON);
+  // 25 December 2027 is a Saturday, so there is no "See you soon" that day.
+  for (const at of cronRuns('2027-12-25')) await handleScheduled(env, { fetch, now: () => at }, DAILY_CRON);
   assert.equal(calls.length, 2);
 });
 
 test('an every-day cron written differently still goes through the once-a-day guard, never the special-day send', async () => {
-  for (const cron of [LOVE_CRON, '0/15 8-20 * * *', ' */15  8-20 * * * ', '*/5 * * * *']) assert.ok(isLoveCron(cron), cron);
-  for (const cron of [...Object.keys(CRON_KINDS), '', '0 8 1 1 *']) assert.ok(!isLoveCron(cron), cron);
+  for (const cron of [DAILY_CRON, '0/15 5-20 * * *', ' */15  5-20 * * * ', '*/15 8-20 * * *', '*/5 * * * *']) assert.ok(isDailyCron(cron), cron);
+  for (const cron of [...Object.keys(CRON_KINDS), '', '0 8 1 1 *']) assert.ok(!isDailyCron(cron), cron);
   const env = await loveEnv();
   const { fetch, calls } = pushes();
-  for (const at of cronRuns('2027-01-12')) await handleScheduled(env, { fetch, now: () => at }, '0/15 8-20 * * *');
-  assert.equal(calls.length, 1);
+  let loves = 0;
+  for (const at of cronRuns('2027-01-12')) {
+    const { love } = await handleScheduled(env, { fetch, now: () => at }, '0/15 5-20 * * *');
+    if (love.sent) loves++;
+  }
+  assert.equal(loves, 1);
+  assert.equal(calls.length, 2, 'one love and one "See you soon" (a Tuesday): never the special-day send on every run');
 });
 
-test('the default export routes the love cron to the daily ping', async () => {
+test('the default export routes the daily cron to both daily pings', async () => {
   const env = await loveEnv();
   const original = globalThis.fetch;
   const { fetch, calls } = pushes();
   globalThis.fetch = fetch; // it runs on the real clock, so it may send: never to a real push service
   try {
-    const result = await new Promise(resolve => worker.scheduled({ cron: LOVE_CRON }, env, { waitUntil: p => resolve(p) }));
-    assert.equal(result.kind, 'love');
-    assert.equal(calls.length, result.sent ?? 0);
+    const result = await new Promise(resolve => worker.scheduled({ cron: DAILY_CRON }, env, { waitUntil: p => resolve(p) }));
+    assert.equal(result.love.kind, 'love');
+    assert.equal(result.soon.kind, 'soon');
+    assert.equal(calls.length, (result.love.sent ?? 0) + (result.soon.sent ?? 0));
   } finally {
     globalThis.fetch = original;
   }
 });
 
-test('wrangler.toml schedules the love cron next to the three special days', async () => {
+test('wrangler.toml schedules the daily cron (DAILY_CRON) next to the three special days', async () => {
   const toml = await readFile(new URL('../wrangler.toml', import.meta.url), 'utf8');
   const line = toml.split(/\r?\n/).find(l => l.startsWith('crons'));
   const crons = JSON.parse(line.slice(line.indexOf('[')));
-  assert.deepEqual(crons, [...Object.keys(CRON_KINDS), LOVE_CRON]);
+  assert.deepEqual(crons, [...Object.keys(CRON_KINDS), DAILY_CRON]);
+  assert.equal(crons.length, 4, 'still 4 cron triggers: the free plan allows 5');
 });
