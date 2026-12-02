@@ -24,7 +24,7 @@ const DAYS = [
 const OTHER = {
   test: { title: '✨ Notifications are working', body: 'See you soon 💜', tag: 'for-evie' },
   love: { title: '💜 Just because, Evie', body: 'I love you ❤️', tag: 'for-evie-love' },
-  soon: { title: '💜 Hey Evie', body: 'See you soon 💜', tag: 'for-evie-soon' },
+  soon: { title: '💜 Hey darling', body: 'See you soon 💜', tag: 'for-evie-soon' },
 };
 
 // Today's special day, or yesterday's if the push was held back overnight. Anything else is a test.
