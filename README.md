@@ -79,7 +79,7 @@ Changing or adding `LOVE_SEED` moves the rest of today's slots (it is used by "S
 - To stop both daily pings, remove `"*/15 5-20 * * *"` from `crons` in `worker/wrangler.toml` and deploy again. To stop just one, take it out of the list in `handleScheduled` in `worker/index.js`.
 
 ## Weekday "See you soon" 💜
-Once each weekday (Monday to Friday by the UK date), at a random time between 6:30am and 3pm UK time, every subscribed phone gets "💜 Hey Evie / See you soon 💜". Never on a Saturday or Sunday, and never on an England and Wales bank holiday. The "I love you" ping is not affected and still goes every day.
+Once each weekday (Monday to Friday by the UK date), at a random time between 6:30am and 3pm UK time, every subscribed phone gets "💜 Hey darling / See you soon 💜". Never on a Saturday or Sunday, and never on an England and Wales bank holiday. The "I love you" ping is not affected and still goes every day.
 
 How it works: the same `*/15 5-20 * * *` cron as "I love you" (no extra trigger). 05:00 UTC is 05:00 UK in winter and 06:00 UK in summer, so 06:30 UK is always covered. Each UK weekday gets its own secret 15-minute slot (06:30, 06:45 … 14:45, so it arrives by 15:00) from the same kind of HMAC as the love ping but a different label, so the two times are unrelated, using `LOVE_SEED` (or the VAPID key if that isn't set; no new secret). The first run at or after the slot saves a `soon-sent:<date>` marker in KV (3 days) and sends, exactly like the love ping. It has its own notification tag (`for-evie-soon`), so it never replaces an unread love or special-day notification.
 

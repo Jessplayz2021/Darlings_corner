@@ -35,7 +35,7 @@ test('a love push shows "I love you" with its own tag', async () => {
 test('a soon push shows "See you soon" with its own tag', async () => {
   const push = loadServiceWorker();
   const shown = await push('soon');
-  assert.equal(shown.title, '💜 Hey Evie');
+  assert.equal(shown.title, '💜 Hey darling');
   assert.equal(shown.body, 'See you soon 💜');
   assert.equal(shown.tag, 'for-evie-soon', 'never replaces an unread love or special-day notification');
   assert.notEqual(shown.tag, (await push('love')).tag);
