@@ -2,7 +2,7 @@
 //
 //   POST /subscribe  the site saves a phone's push subscription (CORS: darling.jsspec.uk only)
 //   POST /test       sends a test push to every saved phone (needs the X-Test-Token secret)
-//   cron             sends the Christmas push (see wrangler.toml)
+//   cron             sends the special-day pushes, and one "I love you" a day (see wrangler.toml)
 //
 // Each push carries a tiny encrypted message (RFC 8291, aes128gcm) saying which day it is,
 // e.g. {"kind":"birthday"}; the service worker on the phone picks the words. VAPID (RFC 8292) signs it.
@@ -12,6 +12,7 @@
 //   VAPID_PRIVATE_KEY  secret: the private JWK printed by `node worker/make-vapid.mjs`
 //   VAPID_SUBJECT      secret: a contact, e.g. "mailto:you@example.com"
 //   TEST_TOKEN         secret: any long random string, for POST /test
+//   LOVE_SEED          optional secret: any long random string; picks each day's time for the love ping
 
 export const ALLOWED_ORIGIN = 'https://darling.jsspec.uk';
 export const MAX_BODY_BYTES = 4096;
@@ -228,6 +229,65 @@ export async function encryptPayload(plaintext, subscription, { salt = crypto.ge
 // Which day a cron is for. The words for each live in sw.js.
 export const CRON_KINDS = Object.freeze({ '0 8 10 2 *': 'birthday', '0 8 22 2 *': 'anniversary', '0 8 25 12 *': 'christmas' });
 
+// ---------- the daily "I love you" ----------
+// One push a day at a time between 09:00 and 21:00 UK time that nobody can work out from this (public) code.
+// The cron runs every 15 minutes from 08:00 to 20:45 UTC, which covers 09:00-20:45 UK time in both GMT and BST.
+// Each UK day gets a secret 15-minute slot (09:00, 09:15 ... 20:45) from an HMAC of the date. The first run at or
+// after the slot writes a "sent" marker for that date and sends; a missed run is picked up by the next one, and the
+// marker stops a second send. Nothing goes out before 09:00 or from 21:00 UK time.
+export const LOVE_CRON = '*/15 8-20 * * *';
+export const LOVE_WINDOW = Object.freeze({ start: 9 * 60, end: 21 * 60, step: 15 }); // minutes after UK midnight
+export const LOVE_MARKER_PREFIX = 'love-sent:';
+export const LOVE_MARKER_TTL_SECONDS = 3 * 24 * 60 * 60;
+const LOVE_SLOTS = (LOVE_WINDOW.end - LOVE_WINDOW.start) / LOVE_WINDOW.step; // 48
+
+const ukClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+
+// UK local date ("2026-07-15") and minutes after UK midnight, for a moment in time. Handles GMT and BST.
+export function ukTime(ms) {
+  const part = Object.fromEntries(ukClock.formatToParts(new Date(ms)).map(p => [p.type, p.value]));
+  return { date: `${part.year}-${part.month}-${part.day}`, minutes: Number(part.hour) * 60 + Number(part.minute) };
+}
+
+// The secret behind each day's slot: LOVE_SEED if set, otherwise derived from the VAPID private key (also secret).
+function loveSecret(env) {
+  if (typeof env.LOVE_SEED === 'string' && env.LOVE_SEED.length > 0) return `seed:${env.LOVE_SEED}`;
+  if (typeof env.VAPID_PRIVATE_KEY === 'string' && env.VAPID_PRIVATE_KEY.length > 0) return `vapid:${env.VAPID_PRIVATE_KEY}`;
+  throw new Error('set LOVE_SEED or VAPID_PRIVATE_KEY');
+}
+
+// Minutes after UK midnight for the given UK date's love ping: 540 (09:00) to 1245 (20:45), in 15-minute steps.
+export async function loveSlot(env, ukDate) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(loveSecret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`love-slot:${ukDate}`)));
+  const n = ((mac[0] << 24) | (mac[1] << 16) | (mac[2] << 8) | mac[3]) >>> 0;
+  return LOVE_WINDOW.start + (n % LOVE_SLOTS) * LOVE_WINDOW.step;
+}
+
+// Called by the every-15-minutes cron. Sends at most one love push per UK day, inside the 9-21 window.
+export async function sendDailyLove(env, deps = {}) {
+  const { now = Date.now } = deps;
+  const { date, minutes } = ukTime(now());
+  if (minutes < LOVE_WINDOW.start || minutes >= LOVE_WINDOW.end) return { kind: 'love', skipped: 'outside 9-21 UK' };
+  if (minutes < (await loveSlot(env, date))) return { kind: 'love', skipped: 'not yet' };
+  const marker = LOVE_MARKER_PREFIX + date;
+  if ((await env.SUBS.get(marker)) !== null) return { kind: 'love', skipped: 'already sent today' };
+  // Mark first, so an overlapping run can't send twice.
+  await env.SUBS.put(marker, new Date(now()).toISOString(), { expirationTtl: LOVE_MARKER_TTL_SECONDS });
+  let result;
+  try {
+    result = await sendToAll(env, deps, 'love');
+  } catch (error) {
+    await env.SUBS.delete(marker); // nothing went out: let the next run try again
+    throw error;
+  }
+  // Every phone failed (none reached): let the next run try again. Phones that got it are never sent a second one.
+  if (result.sent === 0 && result.failed > 0) await env.SUBS.delete(marker);
+  return { kind: 'love', ...result };
+}
+
 // Sends a small encrypted push ({"kind": ...}) to every saved subscription; forgets the ones the push service says are gone.
 export async function sendToAll(env, { fetch: doFetch = globalThis.fetch, now = Date.now } = {}, kind = 'test') {
   const vapid = await importVapidKey(env.VAPID_PRIVATE_KEY);
@@ -299,7 +359,20 @@ export async function handleRequest(request, env, deps = {}) {
   return json(404, { error: 'not found' });
 }
 
+// The love cron, or any cron that runs every day (day of month and month both "*"), even if Cloudflare hands the
+// string back written differently. Such a cron must never reach the special-day send below, which would send on every run.
+export function isLoveCron(cron) {
+  if (cron === LOVE_CRON) return true;
+  const fields = String(cron).trim().split(/\s+/);
+  return fields.length === 5 && fields[2] === '*' && fields[3] === '*';
+}
+
 export async function handleScheduled(env, deps = {}, cron = '') {
+  if (!Object.hasOwn(CRON_KINDS, cron) && isLoveCron(cron)) {
+    const result = await sendDailyLove(env, deps);
+    if (!result.skipped) console.log(`love push: ${JSON.stringify(result)}`);
+    return result;
+  }
   const kind = CRON_KINDS[cron] ?? 'special';
   const result = await sendToAll(env, deps, kind);
   console.log(`${kind} push: ${JSON.stringify(result)}`);

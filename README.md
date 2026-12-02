@@ -58,3 +58,22 @@ The crons in `worker/wrangler.toml` run at 08:00 UTC on 10 February (birthday), 
 ### Developing
 - `node --test worker/test/` runs the Worker tests (Node 22 or newer, no installs).
 - `node tools/make-icons.mjs` redraws `icons/icon-180.png` and `icons/icon-512.png`.
+
+## Daily "I love you" 💜
+Once a day, at a random time between 9am and 9pm UK time, every subscribed phone gets "💜 Just because, Evie / I love you ❤️".
+
+How it works: the fourth cron in `worker/wrangler.toml`, `*/15 8-20 * * *`, runs every 15 minutes from 08:00 to 20:45 UTC. That covers 09:00 to 20:45 UK time in both GMT (winter) and BST (summer); the Worker works out UK time itself (`Europe/London`), so the clock changes need nothing from you. Each UK day gets one secret 15-minute slot (09:00, 09:15 … 20:45) from an HMAC of the date. The first run at or after the slot saves a `love-sent:<date>` marker in KV (it expires after 3 days) and sends; if a run is missed, the next one sends instead, and the marker means it never sends twice. If every phone failed, the marker is cleared so the next run tries again. It still goes out on the birthday, anniversary and Christmas, alongside the 8am message, with its own notification tag so it never replaces that one.
+
+Cost on the free plan: 4 of the account's 5 free cron triggers, 52 short Worker runs a day, 1 KV write a day, and at most 48 KV reads a day for the marker (runs before the slot don't touch KV), plus the usual one list and one read per phone when it sends. Free limits are 100,000 requests, 100,000 KV reads and 1,000 KV writes a day. If other Workers on the same Cloudflare account use cron triggers, check the total is still 5 or fewer.
+
+### The optional `LOVE_SEED` secret
+The slot is worked out from a secret so nobody can tell the time from this public code. Without `LOVE_SEED` it uses the VAPID private key, which is already secret, so nothing has to be set. To use a separate secret (for example so you can change the times without changing the push keys), from the `worker` folder:
+1. `npx wrangler secret put LOVE_SEED`, and paste any long random string, e.g. from `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
+2. `npx wrangler deploy`.
+
+Changing or adding `LOVE_SEED` moves the rest of today's slot, but the marker still stops a second ping that day.
+
+### Turning it on, or off
+- The phone shows the words from `sw.js`, so publish the site first and open it once from the Home Screen (that picks up the new `sw.js`); then `cd worker` and `npx wrangler deploy`. A phone still on the old `sw.js` would show the "Notifications are working" message instead.
+- `/test` still sends the test message, not the love one.
+- To stop it, remove `"*/15 8-20 * * *"` from `crons` in `worker/wrangler.toml` and deploy again.

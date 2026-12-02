@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encryptPayload, base64url, fromBase64url, sendToAll, handleScheduled, CRON_KINDS } from '../index.js';
+import { encryptPayload, base64url, fromBase64url, sendToAll, handleScheduled, CRON_KINDS, LOVE_CRON, loveSlot } from '../index.js';
 
 const { subtle } = globalThis.crypto;
 
@@ -58,7 +58,7 @@ test('a phone can decrypt what the Worker sends, and it says which day it is', a
   const sent = [];
   const kv = new Map([['sub:x', JSON.stringify(sub)]]);
   const env = {
-    SUBS: { get: async (k) => kv.get(k) ?? null, delete: async (k) => kv.delete(k), list: async () => ({ keys: [...kv.keys()].map((name) => ({ name })), list_complete: true }) },
+    SUBS: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => kv.set(k, v), delete: async (k) => kv.delete(k), list: async ({ prefix = '' } = {}) => ({ keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }) },
     VAPID_PRIVATE_KEY: JSON.stringify(await (async () => { const p = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']); const { kty, crv, x, y, d } = await subtle.exportKey('jwk', p.privateKey); return { kty, crv, x, y, d }; })()),
     VAPID_SUBJECT: 'https://darling.jsspec.uk',
   };
@@ -73,4 +73,12 @@ test('a phone can decrypt what the Worker sends, and it says which day it is', a
     assert.deepEqual(JSON.parse(new TextDecoder().decode(plain)), { kind });
   }
   assert.deepEqual(CRON_KINDS, { '0 8 10 2 *': 'birthday', '0 8 22 2 *': 'anniversary', '0 8 25 12 *': 'christmas' });
+
+  // The daily love cron: at the day's slot (January, so UTC = UK time) the phone gets {"kind":"love"}.
+  sent.length = 0;
+  const slot = await loveSlot(env, '2027-01-20');
+  const at = Date.UTC(2027, 0, 20, Math.floor(slot / 60), slot % 60);
+  const result = await handleScheduled(env, { fetch, now: () => at }, LOVE_CRON);
+  assert.deepEqual(result, { kind: 'love', sent: 1, removed: 0, failed: 0 });
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(await decrypt(sent[0].body, ua, auth))), { kind: 'love' });
 });

@@ -1,7 +1,8 @@
 'use strict';
 
-// A tiny service worker for the special-day surprises. No caching.
-// Pushes arrive with no payload, so the words are chosen here by the phone's own date.
+// A tiny service worker for the special-day surprises and the daily "I love you". No caching.
+// Each push says which kind it is ({"kind": ...}) and the words are chosen here; an older push with
+// no payload falls back to the phone's own date.
 // iPhone turns notifications off for a site that receives a push without showing one,
 // so every push shows a notification.
 
@@ -17,6 +18,13 @@ const DAYS = [
   { kind: 'christmas', month: 12, day: 25, title: '🎄 Merry Christmas, Evie!', body: 'Wishing the cosiest, happiest Christmas to my favourite person 💜' },
 ];
 
+// Not tied to a date. "love" is the daily ping (once a day, sometime between 9am and 9pm UK time).
+// It has its own tag so it never replaces a special-day notification she hasn't read yet.
+const OTHER = {
+  test: { title: '✨ Notifications are working', body: 'See you soon 💜', tag: 'for-evie' },
+  love: { title: '💜 Just because, Evie', body: 'I love you ❤️', tag: 'for-evie-love' },
+};
+
 // Today's special day, or yesterday's if the push was held back overnight. Anything else is a test.
 function messageFor(now) {
   for (const back of [0, 1]) {
@@ -24,7 +32,7 @@ function messageFor(now) {
     const hit = DAYS.find(x => x.month === d.getMonth() + 1 && x.day === d.getDate());
     if (hit) return hit;
   }
-  return { title: '✨ Notifications are working', body: 'See you soon 💜' };
+  return OTHER.test;
 }
 
 // The push says which day it is ({"kind": ...}); an older or empty push falls back to the date.
@@ -34,9 +42,9 @@ function kindOf(event) {
 
 self.addEventListener('push', event => {
   const kind = kindOf(event);
-  const { title, body } = DAYS.find(d => d.kind === kind)
-    ?? (kind === 'test' ? { title: '✨ Notifications are working', body: 'See you soon 💜' } : messageFor(new Date()));
-  event.waitUntil(self.registration.showNotification(title, { body, icon: ICON, tag: 'for-evie', data: { url: './' } }));
+  const { title, body, tag = 'for-evie' } = DAYS.find(d => d.kind === kind)
+    ?? (Object.hasOwn(OTHER, kind) ? OTHER[kind] : messageFor(new Date()));
+  event.waitUntil(self.registration.showNotification(title, { body, icon: ICON, tag, data: { url: './' } }));
 });
 
 self.addEventListener('notificationclick', event => {
