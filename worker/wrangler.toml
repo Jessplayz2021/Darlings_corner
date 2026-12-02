@@ -1,6 +1,7 @@
 # Christmas morning surprise Worker. Deploy from this folder: cd worker && npx wrangler deploy
 # Secrets are NOT kept here (this repository is public). Set them with `npx wrangler secret put`:
 #   VAPID_PRIVATE_KEY, VAPID_SUBJECT, TEST_TOKEN   (see README, "Christmas surprise")
+#   LOVE_SEED (optional)                            (see README, "Daily I love you")
 name = "darling-christmas"
 main = "index.js"
 compatibility_date = "2026-11-01"
@@ -8,8 +9,12 @@ compatibility_date = "2026-11-01"
 # 08:00 UTC on 10 February (birthday), 22 February (anniversary) and 25 December (Christmas).
 # The UK is on GMT (UTC+0) in February and December, so this is 8am UK time.
 # Cloudflare cron triggers always run in UTC.
+#
+# "*/15 8-20 * * *" is the daily "I love you": every 15 minutes from 08:00 to 20:45 UTC, which covers
+# 09:00-20:45 UK time in both GMT and BST. The Worker works out UK time itself, picks that day's
+# secret slot and sends once a day (index.js, sendDailyLove). Keep this string the same as LOVE_CRON in index.js.
 [triggers]
-crons = ["0 8 10 2 *", "0 8 22 2 *", "0 8 25 12 *"]
+crons = ["0 8 10 2 *", "0 8 22 2 *", "0 8 25 12 *", "*/15 8-20 * * *"]
 
 # Paste the id printed by `npx wrangler kv namespace create SUBS`.
 [[kv_namespaces]]
