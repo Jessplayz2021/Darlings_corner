@@ -1,6 +1,6 @@
 'use strict';
 
-// A tiny service worker for the special-day surprises and the daily "I love you". No caching.
+// A tiny service worker for the special-day surprises, the daily "I love you" and the weekday "See you soon". No caching.
 // Each push says which kind it is ({"kind": ...}) and the words are chosen here; an older push with
 // no payload falls back to the phone's own date.
 // iPhone turns notifications off for a site that receives a push without showing one,
@@ -18,11 +18,13 @@ const DAYS = [
   { kind: 'christmas', month: 12, day: 25, title: '🎄 Merry Christmas, Evie!', body: 'Wishing the cosiest, happiest Christmas to my favourite person 💜' },
 ];
 
-// Not tied to a date. "love" is the daily ping (once a day, sometime between 9am and 9pm UK time).
-// It has its own tag so it never replaces a special-day notification she hasn't read yet.
+// Not tied to a date. "love" is the daily ping (once a day, sometime between 9am and 9pm UK time);
+// "soon" is the weekday ping (once a weekday, sometime between 6:30am and 3pm UK time).
+// Each has its own tag so it never replaces another notification she hasn't read yet.
 const OTHER = {
   test: { title: '✨ Notifications are working', body: 'See you soon 💜', tag: 'for-evie' },
   love: { title: '💜 Just because, Evie', body: 'I love you ❤️', tag: 'for-evie-love' },
+  soon: { title: '💜 Hey Evie', body: 'See you soon 💜', tag: 'for-evie-soon' },
 };
 
 // Today's special day, or yesterday's if the push was held back overnight. Anything else is a test.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encryptPayload, base64url, fromBase64url, sendToAll, handleScheduled, CRON_KINDS, LOVE_CRON, loveSlot } from '../index.js';
+import { encryptPayload, base64url, fromBase64url, sendToAll, handleScheduled, CRON_KINDS, DAILY_CRON, loveSlot, soonSlot } from '../index.js';
 
 const { subtle } = globalThis.crypto;
 
@@ -74,11 +74,16 @@ test('a phone can decrypt what the Worker sends, and it says which day it is', a
   }
   assert.deepEqual(CRON_KINDS, { '0 8 10 2 *': 'birthday', '0 8 22 2 *': 'anniversary', '0 8 25 12 *': 'christmas' });
 
-  // The daily love cron: at the day's slot (January, so UTC = UK time) the phone gets {"kind":"love"}.
-  sent.length = 0;
-  const slot = await loveSlot(env, '2027-01-20');
-  const at = Date.UTC(2027, 0, 20, Math.floor(slot / 60), slot % 60);
-  const result = await handleScheduled(env, { fetch, now: () => at }, LOVE_CRON);
-  assert.deepEqual(result, { kind: 'love', sent: 1, removed: 0, failed: 0 });
-  assert.deepEqual(JSON.parse(new TextDecoder().decode(await decrypt(sent[0].body, ua, auth))), { kind: 'love' });
+  // The daily cron on a weekday (Wednesday 20 January 2027; January, so UTC = UK time): at each ping's own slot
+  // the phone gets {"kind":"love"} and {"kind":"soon"}, one of each that day.
+  const slots = { love: await loveSlot(env, '2027-01-20'), soon: await soonSlot(env, '2027-01-20') };
+  const kinds = [];
+  for (const slot of [...new Set(Object.values(slots))].sort((a, b) => a - b)) {
+    sent.length = 0;
+    const at = Date.UTC(2027, 0, 20, Math.floor(slot / 60), slot % 60);
+    const result = await handleScheduled(env, { fetch, now: () => at }, DAILY_CRON);
+    for (const kind of ['love', 'soon']) if (slots[kind] === slot) assert.deepEqual(result[kind], { kind, sent: 1, removed: 0, failed: 0 });
+    for (const push of sent) kinds.push(JSON.parse(new TextDecoder().decode(await decrypt(push.body, ua, auth))).kind);
+  }
+  assert.deepEqual(kinds.sort(), ['love', 'soon']);
 });
