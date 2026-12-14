@@ -1,3 +1,5 @@
 # Wrangler's local cache (account details): never commit
 .wrangler/
 worker/.wrangler/
+# The private drops bank (see README, "Daily drops"): keep it outside this folder, or at least never commit it
+*.private.json

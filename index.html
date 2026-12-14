@@ -11,6 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="For Evie"><meta name="apple-mobile-web-app-status-bar-style" content="black">
   <script src="script.js" defer></script>
   <script src="push.js" defer></script>
+  <script src="drops.js" defer></script>
 </head>
 <body>
   <div class="sky" aria-hidden="true"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="stars" id="stars"></div></div>
@@ -21,6 +22,12 @@
       <h1 id="hero-title">Hey, <span>Darling.</span> <span class="wave" aria-hidden="true">♡</span></h1>
       <p class="hero-text">Some days are worth counting down to.<br>And some people are worth making a whole website for.</p>
       <div class="hero-pill">this one's yours <span aria-hidden="true">✦</span></div>
+    </section>
+    <section class="drops" id="today" aria-labelledby="drops-title" hidden>
+      <div class="section-intro"><p class="eyebrow">A LITTLE SOMETHING EVERY DAY</p><h2 id="drops-title">Today's surprise <span aria-hidden="true">🎁</span></h2><p>A new one unwraps itself every morning at 8.</p></div>
+      <div class="drops-tabs" role="tablist" aria-label="Surprises"><button type="button" role="tab" id="drops-tab-today" aria-controls="drops-today" aria-selected="true" data-drops-tab="today">Today</button><button type="button" role="tab" id="drops-tab-all" aria-controls="drops-all" aria-selected="false" tabindex="-1" data-drops-tab="all">Collection</button></div>
+      <div class="drops-panel" id="drops-today" role="tabpanel" aria-labelledby="drops-tab-today" tabindex="-1"></div>
+      <div class="drops-panel" id="drops-all" role="tabpanel" aria-labelledby="drops-tab-all" tabindex="-1" hidden></div>
     </section>
     <section class="countdowns" aria-labelledby="countdown-title">
       <div class="section-intro"><p class="eyebrow">THE EXCITING BITS</p><h2 id="countdown-title">Three dates, a lot of magic <span aria-hidden="true">✧</span></h2><p>Every second brings us a little closer.</p></div>

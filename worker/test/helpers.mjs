@@ -1,21 +1,26 @@
-// Shared test helpers: an in-memory KV, throwaway VAPID keys and fake subscriptions.
+// Shared test helpers: an in-memory KV (with list metadata, like Cloudflare's), throwaway VAPID keys and fake subscriptions.
 import { ALLOWED_ORIGIN } from '../index.js';
 
 export function memoryKV() {
   const store = new Map();
+  const meta = new Map();
   return {
     store,
+    meta,
     async get(key) {
       return store.has(key) ? store.get(key) : null;
     },
-    async put(key, value) {
+    async put(key, value, options = {}) {
       store.set(key, String(value));
+      if (options.metadata !== undefined) meta.set(key, JSON.parse(JSON.stringify(options.metadata)));
+      else meta.delete(key);
     },
     async delete(key) {
       store.delete(key);
+      meta.delete(key);
     },
     async list({ prefix = '' } = {}) {
-      const keys = [...store.keys()].filter(k => k.startsWith(prefix)).sort().map(name => ({ name }));
+      const keys = [...store.keys()].filter(k => k.startsWith(prefix)).sort().map(name => (meta.has(name) ? { name, metadata: meta.get(name) } : { name }));
       return { keys, list_complete: true };
     }
   };

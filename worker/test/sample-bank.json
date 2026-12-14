@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "rareOdds": 5,
+  "rareCapDays": 10,
+  "drops": [
+    { "id": "sample-note-1", "type": "note", "title": "Sample note 1", "body": "This is a sample note.\nThe real ones live in Cloudflare, not on GitHub." },
+    { "id": "sample-openwhen-1", "type": "openwhen", "title": "Sample open-when 1", "when": "you need a sample", "body": "Sample open-when letter body." },
+    { "id": "sample-scratch-1", "type": "scratch", "title": "Sample scratch card 1", "prize": "Sample prize", "body": "Sample words under the prize." },
+    { "id": "sample-word-1", "type": "word", "title": "Sample word 1", "answer": "APPLE", "hint": "A sample fruit" },
+    { "id": "sample-riddle-1", "type": "riddle", "title": "Sample riddle 1", "question": "Sample riddle: what is the sample answer?", "answer": "Sample answer", "accept": ["the sample"], "hint": "It's in the question" },
+    { "id": "sample-memory-1", "type": "memory", "title": "Sample memory 1", "symbols": ["🍎", "🍐", "🍋", "🍇", "🍓", "🍒"] },
+    { "id": "sample-wyr-1", "type": "wyr", "title": "Sample would-you-rather 1", "a": "Sample option A", "b": "Sample option B", "replyA": "Sample reply for A.", "replyB": "Sample reply for B." },
+    { "id": "sample-quiz-1", "type": "quiz", "title": "Sample quiz 1", "question": "Sample question: which option is right?", "options": ["Sample wrong", "Sample right", "Sample also wrong"], "correct": 1, "reply": "Sample reply after answering." },
+    { "id": "sample-song-1", "type": "song", "title": "Sample song 1", "song": "Sample Song", "artist": "Sample Artist", "why": "Sample reason this song is here." }
+  ],
+  "rares": [
+    { "id": "sample-rare-1", "title": "Sample voucher 1", "body": "Good for one sample thing.", "fine": "Sample small print." },
+    { "id": "sample-rare-2", "title": "Sample voucher 2", "body": "Good for one other sample thing.", "fine": "Sample small print 2." }
+  ]
+}
