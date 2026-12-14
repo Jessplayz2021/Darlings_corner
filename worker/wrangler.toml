@@ -1,7 +1,9 @@
 # Christmas morning surprise Worker. Deploy from this folder: cd worker && npx wrangler deploy
 # Secrets are NOT kept here (this repository is public). Set them with `npx wrangler secret put`:
 #   VAPID_PRIVATE_KEY, VAPID_SUBJECT, TEST_TOKEN   (see README, "Christmas surprise")
-#   LOVE_SEED (optional)                            (see README, "Daily I love you"; also used by "See you soon")
+#   LOVE_SEED (optional)                            (see README, "Daily I love you"; also used by "See you soon" and the drops)
+#   DROPS_WORD (optional)                           (see README, "Daily drops")
+# The daily drops live in KV (key "drops:bank"), uploaded with: node tools/drops.mjs upload <file>
 name = "darling-christmas"
 main = "index.js"
 compatibility_date = "2026-11-01"
@@ -14,7 +16,8 @@ compatibility_date = "2026-11-01"
 # 05:00-20:45 UK time in GMT and 06:00-21:45 in BST. The Worker works out UK time itself and decides which
 # ping is due: the daily "I love you" (09:00-21:00 UK) and the weekday "See you soon" (06:30-15:00 UK,
 # Monday to Friday, not on bank holidays). Each picks that day's secret slot and sends at most once a day
-# (index.js, sendDailyLove and sendWeekdaySoon). One trigger for both, because the free plan allows only 5.
+# (index.js, sendDailyLove and sendWeekdaySoon). The same runs send the daily drop ping at the first run from
+# 08:00 UK (sendDailyDrop). One trigger for all three, because the free plan allows only 5.
 # Keep this string the same as DAILY_CRON in index.js.
 [triggers]
 crons = ["0 8 10 2 *", "0 8 22 2 *", "0 8 25 12 *", "*/15 5-20 * * *"]

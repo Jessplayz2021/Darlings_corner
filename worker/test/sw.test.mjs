@@ -50,3 +50,16 @@ test('the special days and the test push show the same words as before', async (
     [['🎂 Happy birthday, Evie!', 'for-evie'], ['💜 Happy anniversary!', 'for-evie'], ['🎄 Merry Christmas, Evie!', 'for-evie'], ['✨ Notifications are working', 'for-evie']]
   );
 });
+
+test('a drop push says the day\'s surprise is ready, and a rare one sounds more exciting without saying what it is', async () => {
+  const push = loadServiceWorker();
+  const drop = await push('drop');
+  assert.deepEqual([drop.title, drop.body, drop.tag], ['🎁 Today\'s surprise is ready', 'Come and see 💜', 'for-evie-drop']);
+  assert.equal(drop.data.url, './#today', 'opens at the surprise');
+  const rare = await push('rare');
+  assert.equal(rare.tag, 'for-evie-drop', 'one drop notification a day');
+  assert.notEqual(rare.title, drop.title);
+  assert.doesNotMatch(`${rare.title} ${rare.body}`, /voucher|good for/i);
+  for (const other of ['love', 'soon', 'test', 'christmas']) assert.notEqual((await push(other)).tag, 'for-evie-drop', other);
+  assert.equal((await push('love')).data.url, './', 'the other pings open the page as before');
+});

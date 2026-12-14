@@ -2,7 +2,12 @@
 //
 //   POST /subscribe  the site saves a phone's push subscription (CORS: darling.jsspec.uk only)
 //   POST /test       sends a test push to every saved phone (needs the X-Test-Token secret)
-//   cron             sends the special-day pushes, one "I love you" a day and a weekday "See you soon" (see wrangler.toml)
+//   GET /drops/today today's daily drop, once it unlocks at 08:00 UK (CORS: darling.jsspec.uk only)
+//   GET /drops       every drop unlocked so far, newest first (CORS: darling.jsspec.uk only)
+//   POST /drops/answer saves her would-you-rather pick as "answer:<date>" (CORS: darling.jsspec.uk only); never served
+//                    back over HTTP, only read with `node tools/drops.mjs answers <out-file>`
+//   cron             sends the special-day pushes, one "I love you" a day, a weekday "See you soon" and the daily drop ping
+//                    (see wrangler.toml)
 //
 // Each push carries a tiny encrypted message (RFC 8291, aes128gcm) saying which day it is,
 // e.g. {"kind":"birthday"}; the service worker on the phone picks the words. VAPID (RFC 8292) signs it.
@@ -12,7 +17,13 @@
 //   VAPID_PRIVATE_KEY  secret: the private JWK printed by `node worker/make-vapid.mjs`
 //   VAPID_SUBJECT      secret: a contact, e.g. "mailto:you@example.com"
 //   TEST_TOKEN         secret: any long random string, for POST /test
-//   LOVE_SEED          optional secret: any long random string; picks each day's time for the love and soon pings
+//   LOVE_SEED          optional secret: any long random string; picks each day's time for the love and soon pings,
+//                      and each day's drop
+//   DROPS_WORD         optional secret: if set, /drops, /drops/today and /drops/answer need it in the X-Our-Word header
+//
+// The drops themselves are never in this (public) repository: they live in KV under "drops:bank" (see bank.js).
+
+import { parseBank } from './bank.js';
 
 export const ALLOWED_ORIGIN = 'https://darling.jsspec.uk';
 export const MAX_BODY_BYTES = 4096;
@@ -53,10 +64,10 @@ export async function safeEqual(a, b) {
 const json = (status, body, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 
-const corsHeaders = () => ({
+const corsHeaders = (methods = 'POST, OPTIONS', allowHeaders = 'Content-Type') => ({
   'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Methods': methods,
+  'Access-Control-Allow-Headers': allowHeaders,
   'Access-Control-Max-Age': '86400',
   Vary: 'Origin'
 });
@@ -325,12 +336,18 @@ function slotSecret(env) {
   throw new Error('set LOVE_SEED or VAPID_PRIVATE_KEY');
 }
 
+// A secret number (0 to 2^32 - 1) for a message such as "love-slot:2027-01-15": the first 4 bytes of its HMAC-SHA256.
+// Nobody can work it out without the secret, and the same secret and message always give the same number.
+async function secretNumber(env, message) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(slotSecret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(message)));
+  return ((mac[0] << 24) | (mac[1] << 16) | (mac[2] << 8) | mac[3]) >>> 0;
+}
+
 // Minutes after UK midnight for the given UK date's ping, in 15-minute steps inside that ping's window.
 async function pingSlot(env, ukDate, kind) {
   const { window, label } = PINGS[kind];
-  const key = await crypto.subtle.importKey('raw', encoder.encode(slotSecret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`${label}:${ukDate}`)));
-  const n = ((mac[0] << 24) | (mac[1] << 16) | (mac[2] << 8) | mac[3]) >>> 0;
+  const n = await secretNumber(env, `${label}:${ukDate}`);
   return window.start + (n % ((window.end - window.start) / window.step)) * window.step;
 }
 
@@ -350,7 +367,13 @@ async function sendDailyPing(env, deps, kind) {
   if (minutes < (await pingSlot(env, date, kind))) return { kind, skipped: 'not yet' };
   const marker = markerPrefix + date;
   if ((await env.SUBS.get(marker)) !== null) return { kind, skipped: 'already sent today' };
-  // Mark first, so an overlapping run can't send twice.
+  return sendMarked(env, deps, marker, kind);
+}
+
+// Writes the day's marker, then sends. Mark first, so an overlapping run can't send twice; if nothing went out, the
+// marker is cleared so the next run tries again.
+async function sendMarked(env, deps, marker, kind) {
+  const { now = Date.now } = deps;
   await env.SUBS.put(marker, new Date(now()).toISOString(), { expirationTtl: MARKER_TTL_SECONDS });
   let result;
   try {
@@ -416,6 +439,231 @@ export async function sendToAll(env, { fetch: doFetch = globalThis.fetch, now = 
   return result;
 }
 
+// ---------- daily drops: one surprise a day, and now and then a rare one ----------
+// The bank of drops (notes, little games, a song...) and the rare ones live in KV under DROP_BANK_KEY, uploaded by
+// `node tools/drops.mjs upload <file>` from a private file: none of it is in this public repository, not even the odds.
+// Each UK day's drop unlocks at 08:00 UK. The first time a day is needed after that (the ping, or the site asking), the
+// Worker picks it and saves "drop:<date>" = {"id": ..., "rareId": ...} for good, so a day never changes afterwards, even
+// if the bank is edited (a drop taken out of the bank shows as "gone"). Only today and earlier are ever served.
+export const DROP_BANK_KEY = 'drops:bank';
+export const DROP_PREFIX = 'drop:';
+export const DROP_MARKER_PREFIX = 'drop-sent:';
+export const DROP_UNLOCK = 8 * 60; // minutes after UK midnight
+export const DROP_WINDOW = Object.freeze({ start: DROP_UNLOCK, end: 21 * 60 }); // the ping goes at the first run from 08:00
+export const DROP_AVOID_RECENT = 30;
+export const MAX_COLLECTION = 400;
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const isRecord = v => v !== null && typeof v === 'object' && typeof v.id === 'string' && ID.test(v.id) &&
+  (v.rareId === undefined || (typeof v.rareId === 'string' && ID.test(v.rareId)));
+const parseRecord = raw => { try { const v = JSON.parse(raw); return isRecord(v) ? { id: v.id, ...(v.rareId ? { rareId: v.rareId } : {}) } : null; } catch { return null; } };
+const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400e3);
+
+// The bank from KV, checked (bank.js). Missing or broken: null, and the drops simply don't appear; nothing else changes.
+export async function loadBank(env) {
+  const raw = await env.SUBS.get(DROP_BANK_KEY);
+  if (raw === null) return null;
+  const { bank, errors } = parseBank(raw);
+  if (errors.length) {
+    console.warn(`drops bank refused (fix it with tools/drops.mjs validate): ${errors[0]}`);
+    return null;
+  }
+  return bank;
+}
+
+// Every day that has a drop, oldest first: [{ date, id, rareId? }]. One KV list (up to 1,000 days a page), no reads:
+// each day's record is also kept in its key's metadata.
+async function dropDays(env) {
+  const days = [];
+  let cursor;
+  do {
+    const page = await env.SUBS.list({ prefix: DROP_PREFIX, cursor });
+    for (const { name, metadata } of page.keys) {
+      const date = name.slice(DROP_PREFIX.length);
+      if (!DATE.test(date)) continue;
+      const record = isRecord(metadata) ? parseRecord(JSON.stringify(metadata)) : parseRecord(await env.SUBS.get(name));
+      if (record) days.push({ date, ...record });
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return days.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+// Which drop a new day gets (n is that day's secret number). Only drops used the fewest times so far are in the running,
+// so nothing repeats until every drop has had its turn; then it starts over, leaving out the drops of the last
+// DROP_AVOID_RECENT days (or the last half of the bank, if it is small) where it can. New drops added to the bank go first.
+export function pickDrop(bank, history, n) {
+  const uses = new Map(bank.drops.map(d => [d.id, 0]));
+  for (const day of history) if (uses.has(day.id)) uses.set(day.id, uses.get(day.id) + 1);
+  const fewest = Math.min(...uses.values());
+  let pool = bank.drops.filter(d => uses.get(d.id) === fewest);
+  const avoid = Math.min(DROP_AVOID_RECENT, Math.floor(bank.drops.length / 2));
+  const recent = new Set(avoid ? history.slice(-avoid).map(d => d.id) : []);
+  const fresh = pool.filter(d => !recent.has(d.id));
+  if (fresh.length) pool = fresh;
+  return pool[n % pool.length].id;
+}
+
+// Which rare a rare day gets: they take turns, in the bank's order.
+export function pickRare(bank, history) {
+  const uses = new Map(bank.rares.map(r => [r.id, 0]));
+  for (const day of history) if (day.rareId && uses.has(day.rareId)) uses.set(day.rareId, uses.get(day.rareId) + 1);
+  const fewest = Math.min(...uses.values());
+  return bank.rares.find(r => uses.get(r.id) === fewest).id;
+}
+
+// The day's secret roll for a rare (0 to 2^32 - 1). A rare day is a roll below 2^32 / rareOdds: about 1 day in rareOdds.
+export const rareRoll = (env, ukDate) => secretNumber(env, `rare:${ukDate}`);
+export const rollIsRare = (roll, rareOdds) => roll < Math.floor(2 ** 32 / rareOdds);
+
+// Whether a new day also gets a rare: its roll, or, if the bank sets rareCapDays, because the last rare day (or the first
+// drop, if there hasn't been a rare yet) was at least that many UK days before. The roll comes from the secret and the
+// date, so reloading or changing the phone's clock can't re-roll it, and the answer is saved with the day.
+export function rareIsDue(bank, history, ukDate, roll) {
+  if (!bank.rares.length) return false;
+  if (rollIsRare(roll, bank.rareOdds)) return true;
+  if (!bank.rareCapDays || !history.length) return false;
+  const since = history.findLast(d => d.rareId)?.date ?? history[0].date;
+  return daysBetween(since, ukDate) >= bank.rareCapDays;
+}
+
+// The drop for a UK date, picking and saving it the first time. Callers only ask for today, once it has unlocked.
+// Two runs picking at the same moment pick the same thing: it depends only on the secret, the date, the bank and the
+// earlier days.
+export async function dropForDay(env, ukDate, bank) {
+  const key = DROP_PREFIX + ukDate;
+  const saved = parseRecord(await env.SUBS.get(key));
+  if (saved) return saved;
+  const history = (await dropDays(env)).filter(d => d.date < ukDate);
+  const [n, roll] = await Promise.all([secretNumber(env, `drop-pick:${ukDate}`), rareRoll(env, ukDate)]);
+  const record = { id: pickDrop(bank, history, n) };
+  if (rareIsDue(bank, history, ukDate, roll)) record.rareId = pickRare(bank, history);
+  await env.SUBS.put(key, JSON.stringify(record), { metadata: record }); // no expiry: the collection keeps it
+  return record;
+}
+
+// When a UK date's drop unlocks (08:00 UK), as an ISO time. The clocks change at 01:00 UTC, never near 08:00.
+export function unlockTime(ukDate) {
+  const asUtc = Date.parse(`${ukDate}T00:00:00Z`) + DROP_UNLOCK * 60e3;
+  return new Date(asUtc - (ukTime(asUtc).minutes - DROP_UNLOCK) * 60e3).toISOString();
+}
+
+// What the site gets for a day: the drop (or {"gone": true} if it has been taken out of the bank) and any rare.
+function publicDay(lookup, { date, id, rareId }) {
+  const day = { date, drop: lookup.drops.get(id) ?? { id, gone: true } };
+  if (rareId) day.rare = lookup.rares.get(rareId) ?? { id: rareId, gone: true };
+  return day;
+}
+const lookupFor = bank => ({ drops: new Map(bank.drops.map(d => [d.id, d])), rares: new Map(bank.rares.map(r => [r.id, r])) });
+
+// The optional DROPS_WORD gate. Capitals and spaces at either end don't matter.
+const ourWord = value => String(value).normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+async function wordMatches(request, env) {
+  if (typeof env.DROPS_WORD !== 'string' || !ourWord(env.DROPS_WORD)) return true;
+  let given = request.headers.get('X-Our-Word');
+  if (!given) return false;
+  try {
+    given = decodeURIComponent(given); // the site sends it URI-encoded, so any letters (or emoji) fit in a header
+  } catch {
+    return false;
+  }
+  return safeEqual(ourWord(given), ourWord(env.DROPS_WORD));
+}
+
+const dropsCors = () => ({ ...corsHeaders('GET, OPTIONS', 'X-Our-Word'), 'Cache-Control': 'no-store' });
+
+// GET /drops/today and GET /drops.
+async function handleDrops(request, env, deps, todayOnly) {
+  if (request.headers.get('Origin') !== ALLOWED_ORIGIN) return json(403, { error: 'origin not allowed' });
+  const cors = dropsCors();
+  if (!(await wordMatches(request, env))) return json(401, { error: 'our word, please' }, cors);
+  const { now = Date.now } = deps;
+  const at = now();
+  const { date, minutes } = ukTime(at);
+  const unlocked = minutes >= DROP_UNLOCK;
+  const bank = await loadBank(env);
+  if (!bank) return json(200, { date, empty: true }, cors);
+  const today = unlocked ? { date, ...(await dropForDay(env, date, bank)) } : null;
+  const lookup = lookupFor(bank);
+  if (todayOnly) {
+    if (!today) return json(200, { date, locked: true, unlocksAt: unlockTime(date), now: new Date(at).toISOString() }, cors);
+    return json(200, { date, day: publicDay(lookup, today) }, cors);
+  }
+  // Never a later day, even if one were somehow saved; today only once it has unlocked.
+  const days = (await dropDays(env)).filter(d => d.date < date).reverse();
+  if (today) days.unshift(today);
+  return json(200, { date, days: days.slice(0, MAX_COLLECTION).map(d => publicDay(lookup, d)) }, cors);
+}
+
+// ---------- would-you-rather answers ----------
+// POST /drops/answer {"date": "YYYY-MM-DD", "id": "<drop id>", "choice": "a" | "b"} saves her pick for an unlocked day whose
+// drop is that would-you-rather, as "answer:<date>" = {date, id, choice, a, b, picked, at} (the option texts too, so the
+// file the tool writes reads on its own). Changing her mind overwrites it. There is deliberately no route that reads
+// answers back: only `node tools/drops.mjs answers <out-file>`, with the owner's Cloudflare login, can.
+export const ANSWER_PREFIX = 'answer:';
+export const MAX_ANSWER_BYTES = 1024;
+
+const answerCors = () => ({ ...corsHeaders('POST, OPTIONS', 'Content-Type, X-Our-Word'), 'Cache-Control': 'no-store' });
+const isRealDate = date => typeof date === 'string' && DATE.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) &&
+  new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
+
+async function handleAnswer(request, env, deps) {
+  if (request.headers.get('Origin') !== ALLOWED_ORIGIN) return json(403, { error: 'origin not allowed' });
+  const cors = answerCors();
+  if (!(await wordMatches(request, env))) return json(401, { error: 'our word, please' }, cors);
+  if (!/^application\/json\s*(;|$)/i.test(request.headers.get('Content-Type') || '')) return json(415, { error: 'JSON only' }, cors);
+  const text = await readBodyCapped(request, MAX_ANSWER_BYTES);
+  if (text === null) return json(413, { error: 'too large' }, cors);
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return json(400, { error: 'invalid JSON' }, cors);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: 'not an object' }, cors);
+  const { date, id, choice } = body;
+  if (!isRealDate(date)) return json(400, { error: 'bad date' }, cors);
+  if (typeof id !== 'string' || !ID.test(id)) return json(400, { error: 'bad id' }, cors);
+  if (choice !== 'a' && choice !== 'b') return json(400, { error: 'choice must be a or b' }, cors);
+
+  // Only a day that has unlocked: never a later day, and today only from 08:00 UK (the same rule as GET /drops).
+  const { now = Date.now } = deps;
+  const at = now();
+  const today = ukTime(at);
+  if (date > today.date || (date === today.date && today.minutes < DROP_UNLOCK)) return json(400, { error: 'that day hasn\'t unlocked yet' }, cors);
+
+  const record = parseRecord(await env.SUBS.get(DROP_PREFIX + date));
+  if (!record) return json(404, { error: 'no drop that day' }, cors);
+  if (record.id !== id) return json(400, { error: 'that isn\'t that day\'s drop' }, cors);
+  const bank = await loadBank(env);
+  const drop = bank?.drops.find(d => d.id === id);
+  if (!drop) return json(404, { error: 'that drop has gone' }, cors);
+  if (drop.type !== 'wyr') return json(400, { error: 'that drop isn\'t a would-you-rather' }, cors);
+
+  const key = ANSWER_PREFIX + date;
+  let saved = null;
+  try { saved = JSON.parse(await env.SUBS.get(key)); } catch { /* unreadable: just save over it */ }
+  if (saved && saved.id === id && saved.choice === choice) return json(200, { ok: true }, cors); // no change, no write
+  const answer = { date, id, choice, a: drop.a, b: drop.b, picked: choice === 'a' ? drop.a : drop.b, at: new Date(at).toISOString() };
+  await env.SUBS.put(key, JSON.stringify(answer)); // no expiry: these are for keeping
+  return json(200, { ok: true }, cors);
+}
+
+// The drop ping: once a UK day, at the first run from 08:00 UK. {"kind":"drop"}, or {"kind":"rare"} on a rare day.
+// No bank, no ping. The drop-sent marker works like the love and soon ones.
+export async function sendDailyDrop(env, deps = {}) {
+  const { now = Date.now } = deps;
+  const { date, minutes } = ukTime(now());
+  if (minutes < DROP_WINDOW.start || minutes >= DROP_WINDOW.end) return { kind: 'drop', skipped: 'outside 8-21 UK' };
+  const marker = DROP_MARKER_PREFIX + date;
+  if ((await env.SUBS.get(marker)) !== null) return { kind: 'drop', skipped: 'already sent today' };
+  const bank = await loadBank(env);
+  if (!bank) return { kind: 'drop', skipped: 'no bank' };
+  const { rareId } = await dropForDay(env, date, bank);
+  return sendMarked(env, deps, marker, rareId ? 'rare' : 'drop');
+}
+
 // ---------- entry points ----------
 
 export async function handleRequest(request, env, deps = {}) {
@@ -428,6 +676,24 @@ export async function handleRequest(request, env, deps = {}) {
     }
     if (request.method === 'POST') return handleSubscribe(request, env);
     return json(405, { error: 'method not allowed' }, { Allow: 'POST, OPTIONS' });
+  }
+
+  if (url.pathname === '/drops/answer') {
+    if (request.method === 'OPTIONS') {
+      if (request.headers.get('Origin') !== ALLOWED_ORIGIN) return new Response(null, { status: 403 });
+      return new Response(null, { status: 204, headers: answerCors() });
+    }
+    if (request.method !== 'POST') return json(405, { error: 'method not allowed' }, { Allow: 'POST, OPTIONS' });
+    return handleAnswer(request, env, deps);
+  }
+
+  if (url.pathname === '/drops' || url.pathname === '/drops/today') {
+    if (request.method === 'OPTIONS') {
+      if (request.headers.get('Origin') !== ALLOWED_ORIGIN) return new Response(null, { status: 403 });
+      return new Response(null, { status: 204, headers: dropsCors() });
+    }
+    if (request.method !== 'GET') return json(405, { error: 'method not allowed' }, { Allow: 'GET, OPTIONS' });
+    return handleDrops(request, env, deps, url.pathname === '/drops/today');
   }
 
   if (url.pathname === '/test') {
@@ -448,13 +714,13 @@ export function isDailyCron(cron) {
   return fields.length === 5 && fields[2] === '*' && fields[3] === '*';
 }
 
-// Every run of the daily cron checks both pings; each one sends only when it is due (usually neither is).
-// If one ping throws, the other still gets its turn, then the error is rethrown so the run shows as failed.
+// Every run of the daily cron checks the three daily pings; each one sends only when it is due (usually none is).
+// If one ping throws, the others still get their turn, then the error is rethrown so the run shows as failed.
 export async function handleScheduled(env, deps = {}, cron = '') {
   if (!Object.hasOwn(CRON_KINDS, cron) && isDailyCron(cron)) {
     const results = {};
     let failure;
-    for (const [kind, send] of [['love', sendDailyLove], ['soon', sendWeekdaySoon]]) {
+    for (const [kind, send] of [['love', sendDailyLove], ['soon', sendWeekdaySoon], ['drop', sendDailyDrop]]) {
       try {
         results[kind] = await send(env, deps);
         if (!results[kind].skipped) console.log(`${kind} push: ${JSON.stringify(results[kind])}`);
