@@ -11,7 +11,7 @@ import {
 } from '../index.js';
 import { fakeSubscription, testEnv } from './helpers.mjs';
 
-const PHONE = 'https://web.push.apple.com/evie';
+const PHONE = 'https://web.push.apple.com/darling';
 const SEED = 'a-test-only-drops-seed';
 const NEVER = 2 ** 32 - 1; // a roll that is never rare
 const sample = JSON.parse(await readFile(new URL('./sample-bank.json', import.meta.url), 'utf8'));

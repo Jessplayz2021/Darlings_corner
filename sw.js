@@ -14,9 +14,9 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 
 // The special days (month is 1-12). The Worker's crons fire at 8am UK time on each of them.
 const DAYS = [
-  { kind: 'birthday', month: 2, day: 10, title: '🎂 Happy birthday, Evie!', body: 'The world got a little brighter on this day. Have the best one, my favourite person 💜' },
+  { kind: 'birthday', month: 2, day: 10, title: '🎂 Happy birthday, darling!', body: 'The world got a little brighter on this day. Have the best one, my favourite person 💜' },
   { kind: 'anniversary', month: 2, day: 22, title: '💜 Happy anniversary!', body: 'Another year of us. Here\'s to all the adventures still to come ✨' },
-  { kind: 'christmas', month: 12, day: 25, title: '🎄 Merry Christmas, Evie!', body: 'Wishing the cosiest, happiest Christmas to my favourite person 💜' },
+  { kind: 'christmas', month: 12, day: 25, title: '🎄 Merry Christmas, darling!', body: 'Wishing the cosiest, happiest Christmas to my favourite person 💜' },
 ];
 
 // Not tied to a date. "love" is the daily ping (once a day, sometime between 9am and 9pm UK time);
@@ -24,11 +24,11 @@ const DAYS = [
 // "drop" says the day's surprise has unlocked (from 8am UK time); "rare" is the same, on a day something rarer turned up.
 // Each has its own tag so it never replaces another notification she hasn't read yet.
 const OTHER = {
-  test: { title: '✨ Notifications are working', body: 'See you soon 💜', tag: 'for-evie' },
-  love: { title: '💜 Just because, Evie', body: 'I love you ❤️', tag: 'for-evie-love' },
-  soon: { title: '💜 Hey darling', body: 'See you soon 💜', tag: 'for-evie-soon' },
-  drop: { title: '🎁 Today\'s surprise is ready', body: 'Come and see 💜', tag: 'for-evie-drop', url: './#today' },
-  rare: { title: '🌟 Ooh, something rare turned up', body: 'This one doesn\'t come along often… come and see 💜', tag: 'for-evie-drop', url: './#today' },
+  test: { title: '✨ Notifications are working', body: 'See you soon 💜', tag: 'for-darling' },
+  love: { title: '💜 Just because, darling', body: 'I love you ❤️', tag: 'for-darling-love' },
+  soon: { title: '💜 Hey darling', body: 'See you soon 💜', tag: 'for-darling-soon' },
+  drop: { title: '🎁 Today\'s surprise is ready', body: 'Come and see 💜', tag: 'for-darling-drop', url: './#today' },
+  rare: { title: '🌟 Ooh, something rare turned up', body: 'This one doesn\'t come along often… come and see 💜', tag: 'for-darling-drop', url: './#today' },
 };
 
 // Today's special day, or yesterday's if the push was held back overnight. Anything else is a test.
@@ -48,7 +48,7 @@ function kindOf(event) {
 
 self.addEventListener('push', event => {
   const kind = kindOf(event);
-  const { title, body, tag = 'for-evie', url = './' } = DAYS.find(d => d.kind === kind)
+  const { title, body, tag = 'for-darling', url = './' } = DAYS.find(d => d.kind === kind)
     ?? (Object.hasOwn(OTHER, kind) ? OTHER[kind] : messageFor(new Date()));
   event.waitUntil(self.registration.showNotification(title, { body, icon: ICON, tag, data: { url } }));
 });
