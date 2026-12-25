@@ -6,7 +6,7 @@ import worker, {
 } from '../index.js';
 import { fakeSubscription, testEnv } from './helpers.mjs';
 
-const PHONE = 'https://web.push.apple.com/evie';
+const PHONE = 'https://web.push.apple.com/darling';
 const SEED = 'a-test-only-love-seed';
 
 // A test env with one saved phone, a fixed LOVE_SEED and a KV that records each put's options.
